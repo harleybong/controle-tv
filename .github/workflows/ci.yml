@@ -55,7 +55,9 @@ jobs:
             echo "Sem secret de assinatura, o APK sai não assinado."
           else
             echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.jks
-            echo "Keystore restaurado."
+            SIZE=$(stat -c%s android/keystore.jks)
+            echo "Keystore restaurado com $SIZE bytes."
+            test "$SIZE" -eq 2748
           fi
       - name: Compilar APK release
         env:
