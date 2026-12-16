@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Controle TV</string>
+    <string name="install_unknown_apps">Permita instalar apps deste app para concluir a atualização</string>
+</resources>

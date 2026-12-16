@@ -1,0 +1,59 @@
+package app.controletv
+
+import android.content.Context
+
+/**
+ * TV pareada guardada só neste aparelho, em armazenamento privado
+ * do app e fora de backup. A chave de pareamento e o sha256 do
+ * certificado da TV ficam aqui e em nenhum outro lugar.
+ */
+data class SavedTv(
+    val name: String,
+    val ip: String,
+    val clientKey: String?,
+    val certSha256: String?,
+    val macWifi: String?,
+    val macWired: String?,
+    val uuid: String?,
+) {
+    /** MAC preferido para Wake-on-LAN: cabo primeiro, depois wifi. */
+    val mac: String? get() = macWired ?: macWifi
+}
+
+object TvStore {
+
+    private const val PREFS = "controle_tv"
+
+    private fun prefs(ctx: Context) =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun saved(ctx: Context): SavedTv? {
+        val p = prefs(ctx)
+        val ip = p.getString("ip", null) ?: return null
+        return SavedTv(
+            name = p.getString("name", null) ?: "LG TV",
+            ip = ip,
+            clientKey = p.getString("client_key", null),
+            certSha256 = p.getString("cert_sha256", null),
+            macWifi = p.getString("mac_wifi", null),
+            macWired = p.getString("mac_wired", null),
+            uuid = p.getString("uuid", null),
+        )
+    }
+
+    fun save(ctx: Context, tv: SavedTv) {
+        prefs(ctx).edit()
+            .putString("name", tv.name)
+            .putString("ip", tv.ip)
+            .putString("client_key", tv.clientKey)
+            .putString("cert_sha256", tv.certSha256)
+            .putString("mac_wifi", tv.macWifi)
+            .putString("mac_wired", tv.macWired)
+            .putString("uuid", tv.uuid)
+            .apply()
+    }
+
+    fun clear(ctx: Context) {
+        prefs(ctx).edit().clear().apply()
+    }
+}

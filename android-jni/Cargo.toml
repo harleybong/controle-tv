@@ -1,0 +1,15 @@
+[package]
+name = "controle-tv-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ponte JNI do Controle TV: expõe o núcleo Rust ao Kotlin por comandos JSON"
+
+[lib]
+name = "controletv"
+crate-type = ["cdylib"]
+
+[dependencies]
+controle-tv-core = { path = "../core" }
+jni = "0.21"
+serde_json = "1"

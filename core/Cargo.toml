@@ -1,0 +1,13 @@
+[package]
+name = "controle-tv-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Núcleo do Controle TV: descoberta, pareamento SSAP, botões, teclado e Wake-on-LAN para TVs webOS, só na rede local"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tungstenite = { version = "0.26", default-features = false, features = ["rustls-tls-webpki-roots", "handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

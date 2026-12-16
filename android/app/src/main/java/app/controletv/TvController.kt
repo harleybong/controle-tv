@@ -1,0 +1,190 @@
+package app.controletv
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.Inet4Address
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+
+/**
+ * Fachada da interface para o núcleo Rust.
+ *
+ * Comandos rodam numa thread só, na ordem dos toques, e eventos da
+ * TV chegam por outra thread que recolhe a fila do núcleo. Nada aqui
+ * faz polling rápido em segundo plano: sem tela aberta, sem trabalho.
+ */
+class TvController(
+    private val ctx: Context,
+    private val onEvent: (JSONObject) -> Unit,
+) {
+
+    private val sessionId: Long =
+        if (RustCore.available) RustCore.nativeCreate() else 0L
+    private val executor = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var polling = false
+    private var eventThread: Thread? = null
+
+    val coreAvailable: Boolean get() = RustCore.available && sessionId != 0L
+
+    /** Executa um comando JSON no núcleo e devolve o campo result. */
+    fun command(cmd: JSONObject): Future<JSONObject> =
+        executor.submit<JSONObject> { commandBlocking(cmd) }
+
+    fun commandBlocking(cmd: JSONObject): JSONObject {
+        check(coreAvailable) { "núcleo Rust indisponível neste APK" }
+        val raw = RustCore.nativeCommand(sessionId, cmd.toString())
+            ?: throw IllegalStateException("o núcleo não respondeu")
+        val out = JSONObject(raw)
+        if (!out.optBoolean("ok")) {
+            throw IllegalStateException(
+                out.optString("error").ifBlank { "erro sem detalhe do núcleo" }
+            )
+        }
+        return out.optJSONObject("result") ?: JSONObject()
+    }
+
+    private fun commandArrayBlocking(cmd: JSONObject): JSONArray {
+        check(coreAvailable) { "núcleo Rust indisponível neste APK" }
+        val raw = RustCore.nativeCommand(sessionId, cmd.toString())
+            ?: throw IllegalStateException("o núcleo não respondeu")
+        val out = JSONObject(raw)
+        if (!out.optBoolean("ok")) {
+            throw IllegalStateException(
+                out.optString("error").ifBlank { "erro sem detalhe do núcleo" }
+            )
+        }
+        return out.optJSONArray("result") ?: JSONArray()
+    }
+
+    fun discover(): Future<JSONArray> = executor.submit<JSONArray> {
+        val wifi = ctx.applicationContext
+            .getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val lock = wifi.createMulticastLock("controle-tv-ssdp").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+        try {
+            val cmd = JSONObject().put("op", "discover")
+            localIp()?.let { cmd.put("localIp", it) }
+            commandArrayBlocking(cmd)
+        } finally {
+            try {
+                lock.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun connect(
+        ip: String,
+        clientKey: String?,
+        certSha256: String?,
+    ): Future<JSONObject> = command(
+        JSONObject()
+            .put("op", "connect")
+            .put("ip", ip)
+            .apply {
+                clientKey?.let { put("clientKey", it) }
+                certSha256?.let { put("certSha256", it) }
+            }
+    )
+
+    fun disconnect() {
+        executor.execute {
+            runCatching { commandBlocking(JSONObject().put("op", "disconnect")) }
+        }
+    }
+
+    fun button(name: String): Future<JSONObject> =
+        command(JSONObject().put("op", "button").put("name", name))
+
+    fun wake(mac: String): Future<JSONObject> = command(
+        JSONObject()
+            .put("op", "wake")
+            .put("mac", mac)
+            .apply { broadcastIp()?.let { put("broadcast", it) } }
+    )
+
+    fun simple(op: String): Future<JSONObject> =
+        command(JSONObject().put("op", op))
+
+    fun withField(op: String, field: String, value: Any): Future<JSONObject> =
+        command(JSONObject().put("op", op).put(field, value))
+
+    fun listApps(): Future<JSONArray> = executor.submit<JSONArray> {
+        commandArrayBlocking(JSONObject().put("op", "list_apps"))
+    }
+
+    fun listInputs(): Future<JSONArray> = executor.submit<JSONArray> {
+        commandArrayBlocking(JSONObject().put("op", "list_inputs"))
+    }
+
+    /** Começa a recolher eventos: pareamento, volume, teclado, queda. */
+    fun startEvents() {
+        if (polling || !coreAvailable) return
+        polling = true
+        eventThread = Thread {
+            while (polling) {
+                try {
+                    val raw = RustCore.nativeCommand(
+                        sessionId,
+                        JSONObject().put("op", "poll_events")
+                            .put("waitMs", 1000).toString()
+                    ) ?: continue
+                    val out = JSONObject(raw)
+                    val events = out.optJSONArray("result") ?: continue
+                    for (i in 0 until events.length()) {
+                        events.optJSONObject(i)?.let(onEvent)
+                    }
+                } catch (_: Exception) {
+                    Thread.sleep(500)
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "controle-tv-events"
+            start()
+        }
+    }
+
+    fun stopEvents() {
+        polling = false
+        eventThread = null
+    }
+
+    fun close() {
+        stopEvents()
+        disconnect()
+        executor.shutdown()
+        if (sessionId != 0L) {
+            Thread { RustCore.nativeDestroy(sessionId) }.start()
+        }
+    }
+
+    private fun localIp(): String? {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE)
+            as ConnectivityManager
+        val network = cm.activeNetwork ?: return null
+        val props = cm.getLinkProperties(network) ?: return null
+        return props.linkAddresses
+            .map { it.address }
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { !it.isLoopbackAddress }
+            ?.hostAddress
+    }
+
+    @Suppress("DEPRECATION")
+    private fun broadcastIp(): String? {
+        val wifi = ctx.applicationContext
+            .getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val dhcp = wifi.dhcpInfo ?: return null
+        val broadcast = (dhcp.ipAddress and dhcp.netmask) or dhcp.netmask.inv()
+        if (broadcast == 0) return null
+        return listOf(0, 8, 16, 24)
+            .joinToString(".") { ((broadcast shr it) and 0xFF).toString() }
+    }
+}

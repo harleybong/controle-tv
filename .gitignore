@@ -1,0 +1,12 @@
+/target
+**/build/
+.gradle/
+local.properties
+*.jks
+*.keystore
+keystore.properties
+android/app/src/main/jniLibs/
+chave-tv.json
+*.apk
+*.aab
+.DS_Store
