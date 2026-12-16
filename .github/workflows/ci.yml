@@ -50,11 +50,12 @@ jobs:
       - name: Restaurar keystore se o secret existir
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64_2: ${{ secrets.KEYSTORE_BASE64_2 }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
             echo "Sem secret de assinatura, o APK sai não assinado."
           else
-            echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.jks
+            printf '%s%s' "$KEYSTORE_BASE64" "$KEYSTORE_BASE64_2" | base64 -d > android/keystore.jks
             SIZE=$(stat -c%s android/keystore.jks)
             echo "Keystore restaurado com $SIZE bytes."
             test "$SIZE" -eq 2748
