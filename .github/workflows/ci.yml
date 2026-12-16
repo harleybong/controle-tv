@@ -51,11 +51,13 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_BASE64_2: ${{ secrets.KEYSTORE_BASE64_2 }}
+          KEYSTORE_BASE64_3: ${{ secrets.KEYSTORE_BASE64_3 }}
+          KEYSTORE_BASE64_4: ${{ secrets.KEYSTORE_BASE64_4 }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
             echo "Sem secret de assinatura, o APK sai não assinado."
           else
-            printf '%s%s' "$KEYSTORE_BASE64" "$KEYSTORE_BASE64_2" | base64 -d > android/keystore.jks
+            printf '%s%s%s%s' "$KEYSTORE_BASE64" "$KEYSTORE_BASE64_2" "$KEYSTORE_BASE64_3" "$KEYSTORE_BASE64_4" | base64 -d > android/keystore.jks
             SIZE=$(stat -c%s android/keystore.jks)
             echo "Keystore restaurado com $SIZE bytes."
             test "$SIZE" -eq 2748
