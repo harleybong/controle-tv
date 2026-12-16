@@ -57,6 +57,7 @@ jobs:
           if [ -z "$KEYSTORE_BASE64" ]; then
             echo "Sem secret de assinatura, o APK sai não assinado."
           else
+            echo "Partes do keystore: ${#KEYSTORE_BASE64} ${#KEYSTORE_BASE64_2} ${#KEYSTORE_BASE64_3} ${#KEYSTORE_BASE64_4} caracteres."
             printf '%s%s%s%s' "$KEYSTORE_BASE64" "$KEYSTORE_BASE64_2" "$KEYSTORE_BASE64_3" "$KEYSTORE_BASE64_4" | base64 -d > android/keystore.jks
             SIZE=$(stat -c%s android/keystore.jks)
             echo "Keystore restaurado com $SIZE bytes."
