@@ -59,6 +59,7 @@ jobs:
             echo "Sem secret de assinatura, o APK sai não assinado."
           else
             echo "Partes do keystore: ${#KEYSTORE_BASE64} ${#KEYSTORE_BASE64_2} ${#KEYSTORE_BASE64_3} ${#KEYSTORE_BASE64_5} ${#KEYSTORE_BASE64_4} caracteres."
+            for PARTE in "$KEYSTORE_BASE64" "$KEYSTORE_BASE64_2" "$KEYSTORE_BASE64_3" "$KEYSTORE_BASE64_5" "$KEYSTORE_BASE64_4"; do printf '%s' "$PARTE" | sha256sum; done
             printf '%s%s%s%s%s' "$KEYSTORE_BASE64" "$KEYSTORE_BASE64_2" "$KEYSTORE_BASE64_3" "$KEYSTORE_BASE64_5" "$KEYSTORE_BASE64_4" | base64 -d > android/keystore.jks
             sha256sum android/keystore.jks
             SIZE=$(stat -c%s android/keystore.jks)
