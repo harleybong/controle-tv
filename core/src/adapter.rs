@@ -86,16 +86,38 @@ pub struct ConnectInfo {
     pub hello: Value,
     pub mac_wifi: Option<String>,
     pub mac_wired: Option<String>,
-    /// Nome que a própria TV devolve ao conectar, comum a todas as
+    /// Nome real que a própria TV devolve, comum a todas as
     /// marcas: cada adaptador preenche do seu protocolo, Samsung
     /// pela API local, Android TV pelo nome do aparelho, Roku pelo
-    /// nome configurado, LG pelo SSAP. A interface mostra esse nome
-    /// quando quem usa não escolheu um nome próprio no aparelho, e
-    /// o renomear local não depende de marca nenhuma.
+    /// nome configurado, LG pela descoberta SSDP ou pelo SSAP.
+    /// Nunca carrega modelo disfarçado de nome: quem só tem modelo
+    /// deixa este campo vazio e preenche tv_model.
     pub tv_name: Option<String>,
+    /// Modelo da TV, separado do nome real. A interface usa como
+    /// reserva de exibição só quando não há nome nenhum.
+    pub tv_model: Option<String>,
     /// Aviso de algo que falhou sem impedir a conexão, para a
     /// interface mostrar em vez de engolir o erro.
     pub warning: Option<String>,
+}
+
+/// Nome exibido da TV, mesma regra em todas as marcas e na
+/// interface: nome escolhido por quem usa, depois nome real que a
+/// TV devolve, depois modelo, depois o genérico. Modelo nunca
+/// passa na frente de nome real.
+pub fn display_name(
+    custom: Option<&str>,
+    tv_name: Option<&str>,
+    tv_model: Option<&str>,
+    generic: &str,
+) -> String {
+    [custom, tv_name, tv_model]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|n| !n.is_empty())
+        .unwrap_or(generic)
+        .to_string()
 }
 
 /// Contrato de um adaptador de sistema de TV.
@@ -119,6 +141,23 @@ pub trait TvAdapter: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prioridade_do_nome_exibido() {
+        let custom = Some("Nome escolhido");
+        let real = Some("Aparelho da varanda");
+        let modelo = Some("MODELO-EXEMPLO");
+        assert_eq!(display_name(custom, real, modelo, "TV"), "Nome escolhido");
+        assert_eq!(
+            display_name(None, real, modelo, "TV"),
+            "Aparelho da varanda"
+        );
+        assert_eq!(
+            display_name(Some("  "), None, modelo, "TV"),
+            "MODELO-EXEMPLO"
+        );
+        assert_eq!(display_name(None, None, None, "TV"), "TV");
+    }
 
     #[test]
     fn sistema_antigo_migra_para_lg() {

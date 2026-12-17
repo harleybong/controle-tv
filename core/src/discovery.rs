@@ -17,7 +17,10 @@ const ST: &str = "urn:lge-com:service:webos-second-screen:1";
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct FoundTv {
     pub ip: String,
-    pub name: String,
+    /// Nome real configurado na TV, quando a descoberta devolve.
+    /// Vazio quando só achou a TV, sem nome: a interface mostra o
+    /// genérico e nunca grava genérico por cima de nome real.
+    pub name: Option<String>,
     pub uuid: Option<String>,
     /// Sistema da TV, no mesmo nome gravado na TV salva. A tela usa
     /// para mostrar marca e sistema e parear pelo adaptador certo.
@@ -82,9 +85,8 @@ pub fn parse_ssdp(texto: &str, ip: &str) -> Option<FoundTv> {
     }
     let nome = headers
         .get("dlnadevicename.lge.com")
-        .map(|n| url_decode(n))
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "LG TV".to_string());
+        .map(|n| url_decode(n).trim().to_string())
+        .filter(|n| !n.is_empty());
     let uuid = headers.get("usn").and_then(|usn| {
         usn.strip_prefix("uuid:")
             .map(|resto| resto.split("::").next().unwrap_or(resto).to_string())
@@ -95,6 +97,39 @@ pub fn parse_ssdp(texto: &str, ip: &str) -> Option<FoundTv> {
         uuid,
         system: crate::adapter::TvSystem::LgWebOs.id().to_string(),
     })
+}
+
+/// Nome real de uma TV conhecida, por SSDP direcionado ao IP dela.
+/// A LG webOS 4.4 não devolve o nome configurado pelo SSAP, só o
+/// modelo, mas anuncia o nome na descoberta, igual ao que aparece
+/// ao transmitir a tela. Devolve assim que a TV certa responde;
+/// no pior caso espera a janela inteira e devolve vazio.
+pub fn ssdp_name_for_ip(ip: &str, janela: Duration) -> Option<String> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));
+    let pedido = format!(
+        "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n\
+         MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {ST}\r\n\r\n"
+    );
+    for _ in 0..2 {
+        let _ = socket.send_to(pedido.as_bytes(), "239.255.255.250:1900");
+    }
+    let fim = Instant::now() + janela;
+    let mut buf = [0u8; 4096];
+    while Instant::now() < fim {
+        if let Ok((n, origem)) = socket.recv_from(&mut buf) {
+            if origem.ip().to_string() != ip {
+                continue;
+            }
+            let texto = String::from_utf8_lossy(&buf[..n]);
+            if let Some(tv) = parse_ssdp(&texto, ip) {
+                if tv.name.is_some() {
+                    return tv.name;
+                }
+            }
+        }
+    }
+    None
 }
 
 fn url_decode(texto: &str) -> String {
@@ -153,7 +188,7 @@ fn sweep(local_ip: &str) -> Vec<FoundTv> {
             for ip in ips {
                 achadas.push(FoundTv {
                     ip,
-                    name: "LG TV".to_string(),
+                    name: None,
                     uuid: None,
                     system: crate::adapter::TvSystem::LgWebOs.id().to_string(),
                 });
@@ -173,12 +208,21 @@ mod tests {
         let texto = "HTTP/1.1 200 OK\r\n\
             ST: urn:lge-com:service:webos-second-screen:1\r\n\
             USN: uuid:abc-123::urn:lge-com:service:webos-second-screen:1\r\n\
-            DLNADeviceName.lge.com: TV%20da%20Sala\r\n\r\n";
+            DLNADeviceName.lge.com: Aparelho%20da%20Varanda\r\n\r\n";
         let tv = parse_ssdp(texto, "192.168.0.10").unwrap();
         assert_eq!(tv.ip, "192.168.0.10");
-        assert_eq!(tv.name, "TV da Sala");
+        assert_eq!(tv.name.as_deref(), Some("Aparelho da Varanda"));
         assert_eq!(tv.uuid.as_deref(), Some("abc-123"));
         assert_eq!(tv.system, "lg-webos");
+    }
+
+    #[test]
+    fn resposta_sem_nome_nao_inventa_generico() {
+        let texto = "HTTP/1.1 200 OK\r\n\
+            ST: urn:lge-com:service:webos-second-screen:1\r\n\
+            USN: uuid:abc-123::urn:lge-com:service:webos-second-screen:1\r\n\r\n";
+        let tv = parse_ssdp(texto, "192.168.0.10").unwrap();
+        assert_eq!(tv.name, None);
     }
 
     #[test]

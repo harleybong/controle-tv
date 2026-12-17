@@ -18,17 +18,24 @@ data class SavedTv(
     val macWifi: String?,
     val macWired: String?,
     val uuid: String?,
-    /** Nome devolvido pela própria TV ao conectar, de qualquer
-     * marca. Atualiza a cada conexão. */
+    /** Nome real devolvido pela própria TV, de qualquer marca,
+     * pela descoberta ou ao conectar. Nunca guarda modelo. */
     val tvName: String? = null,
+    /** Modelo da TV, separado do nome real. Só reserva de
+     * exibição quando não há nome nenhum. */
+    val tvModel: String? = null,
     /** Nome escolhido por quem usa, guardado só neste aparelho.
      * Tem prioridade sobre o nome da TV; apagar volta ao da TV. */
     val customName: String? = null,
 ) {
-    /** Nome exibido: o escolhido, senão o da TV, senão o salvo. */
+    /** Nome exibido, mesma regra do núcleo para todas as marcas:
+     * o escolhido, depois o nome real da TV, depois o modelo,
+     * depois o genérico salvo. Modelo nunca passa na frente de
+     * nome real. */
     val displayName: String
         get() = customName?.takeIf { it.isNotBlank() }
             ?: tvName?.takeIf { it.isNotBlank() }
+            ?: tvModel?.takeIf { it.isNotBlank() }
             ?: name
 
     /** MACs para Wake-on-LAN: wifi e cabo, os dois. Mandar só para
@@ -56,6 +63,7 @@ object TvStore {
             macWired = p.getString("mac_wired", null),
             uuid = p.getString("uuid", null),
             tvName = p.getString("tv_name", null),
+            tvModel = p.getString("tv_model", null),
             customName = p.getString("custom_name", null),
         )
     }
@@ -71,6 +79,7 @@ object TvStore {
             .putString("mac_wired", tv.macWired)
             .putString("uuid", tv.uuid)
             .putString("tv_name", tv.tvName)
+            .putString("tv_model", tv.tvModel)
             .putString("custom_name", tv.customName)
             .apply()
     }

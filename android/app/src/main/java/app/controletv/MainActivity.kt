@@ -71,6 +71,8 @@ class MainActivity : Activity() {
     private var keyboardText = ""
     private var ipText = ""
     private var targetName = "LG TV"
+    /** Nome real vindo da descoberta, para gravar ao parear. */
+    private var targetTvName: String? = null
     private var targetSystem = "lg-webos"
     private var targetUuid: String? = null
 
@@ -96,10 +98,11 @@ class MainActivity : Activity() {
         if (tv != null) {
             // Decisão aprovada: abre direto na TV salva.
             tab = Tab.CONTROL
-            targetName = tv.name
+            targetName = tv.displayName
+            targetTvName = tv.tvName
             targetSystem = tv.system
             targetUuid = tv.uuid
-            status = "Conectando em ${tv.name}"
+            status = "Conectando em ${tv.displayName}"
             render()
             connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
         } else {
@@ -194,21 +197,31 @@ class MainActivity : Activity() {
         await(controller.connect(ip, clientKey, certSha256, system), { info ->
             connected = true
             val hello = info.optJSONObject("hello")
+            val same = saved?.takeIf { it.ip == ip }
+            val model = strOrNull(info, "tv_model") ?: same?.tvModel
+            // Versões antigas gravavam o modelo como nome da TV.
+            // Se o guardado é o modelo, ele não é nome real.
+            val oldRealName = same?.tvName?.takeIf { it != model }
             val tv = SavedTv(
-                name = targetName,
+                name = targetTvName ?: same?.name ?: targetName,
                 system = strOrNull(info, "system") ?: system,
                 ip = ip,
                 clientKey = strOrNull(info, "client_key") ?: clientKey,
                 certSha256 = strOrNull(info, "cert_sha256") ?: certSha256,
-                macWifi = strOrNull(info, "mac_wifi") ?: saved?.macWifi,
-                macWired = strOrNull(info, "mac_wired") ?: saved?.macWired,
+                macWifi = strOrNull(info, "mac_wifi") ?: same?.macWifi,
+                macWired = strOrNull(info, "mac_wired") ?: same?.macWired,
                 uuid = targetUuid
                     ?: hello?.let { strOrNull(it, "deviceUUID") }
-                    ?: saved?.uuid,
-                tvName = strOrNull(info, "tv_name") ?: saved?.tvName,
-                customName = saved?.takeIf { it.ip == ip }?.customName,
+                    ?: same?.uuid,
+                // Nome real novo atualiza o guardado, sem tocar no
+                // nome escolhido no renomear local.
+                tvName = strOrNull(info, "tv_name") ?: targetTvName ?: oldRealName,
+                tvModel = model,
+                customName = same?.customName,
             )
             saved = tv
+            targetName = tv.displayName
+            targetTvName = tv.tvName
             TvStore.save(this, tv)
             tab = Tab.CONTROL
             setStatus("Conectado")
@@ -269,6 +282,22 @@ class MainActivity : Activity() {
         await(controller.discover(), { result ->
             searching = false
             discovered = result
+            // Descoberta também atualiza o nome real da TV salva,
+            // sem apagar o nome escolhido no renomear local.
+            saved?.let { current ->
+                for (i in 0 until result.length()) {
+                    val found = result.optJSONObject(i) ?: continue
+                    if (found.optString("ip") != current.ip) continue
+                    val realName = strOrNull(found, "name") ?: continue
+                    if (realName != current.tvName) {
+                        val updated = current.copy(tvName = realName)
+                        saved = updated
+                        TvStore.save(this, updated)
+                        targetName = updated.displayName
+                        targetTvName = realName
+                    }
+                }
+            }
             setStatus(
                 if (result.length() == 0) "Nenhuma TV encontrada na rede"
                 else "Toque numa TV para parear"
@@ -293,7 +322,9 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Renomear TV")
             .setMessage(
-                "Nome na TV: " + (tv.tvName ?: "não informado") +
+                "Nome na TV: " + (tv.tvName
+                    ?: tv.tvModel?.let { "modelo $it" }
+                    ?: "não informado") +
                     ". Deixe vazio para usar o nome da TV."
             )
             .setView(field)
@@ -329,6 +360,7 @@ class MainActivity : Activity() {
         await(controller.wake(macs, tv.ip), {
             handler.postDelayed({
                 targetName = tv.displayName
+                targetTvName = tv.tvName
                 targetSystem = tv.system
                 targetUuid = tv.uuid
                 connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
@@ -532,7 +564,8 @@ class MainActivity : Activity() {
             val row = row()
             row.addView(button("Abrir controle", primary = true) {
                 tab = Tab.CONTROL
-                targetName = tv.name
+                targetName = tv.displayName
+                targetTvName = tv.tvName
                 targetSystem = tv.system
                 targetUuid = tv.uuid
                 render()
@@ -557,7 +590,8 @@ class MainActivity : Activity() {
         )
         for (i in 0 until discovered.length()) {
             val tv = discovered.optJSONObject(i) ?: continue
-            val name = tv.optString("name", "LG TV")
+            val realName = strOrNull(tv, "name")
+            val name = realName ?: "LG TV"
             val ip = tv.optString("ip")
             val system = strOrNull(tv, "system") ?: "lg-webos"
             val line = row()
@@ -569,6 +603,7 @@ class MainActivity : Activity() {
             line.addView(names, LinearLayout.LayoutParams(0, wrap(), 1f))
             line.addView(button("Parear", primary = true) {
                 targetName = name
+                targetTvName = realName
                 targetSystem = system
                 targetUuid = strOrNull(tv, "uuid")
                 val same = saved?.takeIf { it.ip == ip }
@@ -595,6 +630,7 @@ class MainActivity : Activity() {
                 toast("Digite o IP da TV")
             } else {
                 targetName = "LG TV"
+                targetTvName = null
                 targetSystem = "lg-webos"
                 targetUuid = null
                 val same = saved?.takeIf { it.ip == ip }

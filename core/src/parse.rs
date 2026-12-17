@@ -81,21 +81,30 @@ pub fn parse_volume(payload: &Value) -> Value {
     })
 }
 
-/// Nome que a TV devolve de si mesma. Na LG webOS 4.4 a resposta
-/// de system/getSystemInfo conferida na TV real não traz nome
-/// amigável, só o modelo, então friendlyName e deviceName entram
-/// primeiro para firmwares que devolvem, e o modelo é a reserva.
+fn texto_limpo(payload: &Value, chaves: &[&str]) -> Option<String> {
+    chaves.iter().find_map(|chave| {
+        payload
+            .get(chave)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+    })
+}
+
+/// Nome real que a TV devolve de si mesma, nunca o modelo. Na LG
+/// webOS 4.4 a resposta de system/getSystemInfo conferida na TV
+/// real não traz nome amigável, só o modelo; o nome configurado
+/// vem da descoberta SSDP. friendlyName e deviceName entram para
+/// firmwares que devolvem nome por aqui.
 pub fn parse_tv_name(payload: &Value) -> Option<String> {
-    ["friendlyName", "deviceName", "modelName"]
-        .iter()
-        .find_map(|chave| {
-            payload
-                .get(chave)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(str::to_string)
-        })
+    texto_limpo(payload, &["friendlyName", "deviceName"])
+}
+
+/// Modelo da TV, separado do nome real. Modelo é só reserva de
+/// exibição quando não há nome nenhum, nunca nome disfarçado.
+pub fn parse_tv_model(payload: &Value) -> Option<String> {
+    texto_limpo(payload, &["modelName"])
 }
 
 /// MACs da TV para o Wake-on-LAN, aprendidos com ela ligada.
@@ -253,11 +262,15 @@ mod tests {
     #[test]
     fn nome_da_tv_com_prioridade() {
         let completo = json!({
-            "friendlyName": "TV da sala",
+            "friendlyName": "Aparelho da varanda",
             "deviceName": "webOS TV",
             "modelName": "65UK6540PSB"
         });
-        assert_eq!(parse_tv_name(&completo).as_deref(), Some("TV da sala"));
+        assert_eq!(
+            parse_tv_name(&completo).as_deref(),
+            Some("Aparelho da varanda")
+        );
+        assert_eq!(parse_tv_model(&completo).as_deref(), Some("65UK6540PSB"));
         // Formato real da webOS 4.4: sem nome amigável, só modelo.
         let real = json!({
             "returnValue": true,
@@ -266,7 +279,10 @@ mod tests {
             "modelName": "65UK6540PSB",
             "programMode": "false"
         });
-        assert_eq!(parse_tv_name(&real).as_deref(), Some("65UK6540PSB"));
+        // Só modelo não vira nome: nome fica vazio e o modelo vai
+        // no campo próprio, como reserva de exibição.
+        assert_eq!(parse_tv_name(&real), None);
+        assert_eq!(parse_tv_model(&real).as_deref(), Some("65UK6540PSB"));
         assert_eq!(parse_tv_name(&json!({"friendlyName": "  "})), None);
         assert_eq!(parse_tv_name(&json!({})), None);
     }

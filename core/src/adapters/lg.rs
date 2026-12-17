@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use tungstenite::Message;
 
 use crate::adapter::{Capabilities, ConnectInfo, TvAdapter, TvConfig, TvSystem};
+use crate::discovery;
 use crate::manifest::mensagem_registro;
 use crate::parse;
 use crate::ws::{conectar, timeout_leitura, Ws, WsError};
@@ -146,13 +147,18 @@ impl LgAdapter {
             ),
         };
 
-        // Nome da própria TV, campo comum a todas as marcas. Se a
-        // consulta falhar, segue sem nome, sem aviso: é enfeite,
-        // não função.
-        let tv_name = self
-            .request("ssap://system/getSystemInfo", None)
-            .ok()
-            .and_then(|p| parse::parse_tv_name(&p));
+        // Nome real da TV e modelo, campos comuns a todas as
+        // marcas e separados: modelo nunca entra como nome. Na
+        // webOS 4.4 o SSAP só devolve o modelo, então o nome
+        // configurado vem da descoberta SSDP direcionada ao IP,
+        // o mesmo nome que aparece ao transmitir a tela. Se tudo
+        // falhar, segue sem nome, sem aviso: é enfeite, não função.
+        let sistema = self.request("ssap://system/getSystemInfo", None).ok();
+        let tv_model = sistema.as_ref().and_then(parse::parse_tv_model);
+        let tv_name = sistema
+            .as_ref()
+            .and_then(parse::parse_tv_name)
+            .or_else(|| discovery::ssdp_name_for_ip(&config.ip, Duration::from_millis(1500)));
 
         let info = ConnectInfo {
             system: TvSystem::LgWebOs.id().to_string(),
@@ -164,6 +170,7 @@ impl LgAdapter {
             mac_wifi: macs["macWifi"].as_str().map(str::to_string),
             mac_wired: macs["macWired"].as_str().map(str::to_string),
             tv_name,
+            tv_model,
             warning,
         };
         {

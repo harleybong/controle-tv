@@ -60,7 +60,11 @@ class TvController(
         return out.optJSONArray("result") ?: JSONArray()
     }
 
-    fun discover(): Future<JSONArray> = executor.submit<JSONArray> {
+    /** MulticastLock durante descoberta SSDP, senão o Android
+     * descarta as respostas. Vale para descobrir e para conectar,
+     * porque ao conectar o núcleo também pergunta o nome real da
+     * TV por SSDP quando o protocolo não devolve. */
+    private fun <T> withMulticastLock(block: () -> T): T {
         val wifi = ctx.applicationContext
             .getSystemService(Context.WIFI_SERVICE) as WifiManager
         val lock = wifi.createMulticastLock("tvremotefree-ssdp").apply {
@@ -68,9 +72,7 @@ class TvController(
             acquire()
         }
         try {
-            val cmd = JSONObject().put("op", "discover")
-            localIp()?.let { cmd.put("localIp", it) }
-            commandArrayBlocking(cmd)
+            return block()
         } finally {
             try {
                 lock.release()
@@ -79,21 +81,33 @@ class TvController(
         }
     }
 
+    fun discover(): Future<JSONArray> = executor.submit<JSONArray> {
+        withMulticastLock {
+            val cmd = JSONObject().put("op", "discover")
+            localIp()?.let { cmd.put("localIp", it) }
+            commandArrayBlocking(cmd)
+        }
+    }
+
     fun connect(
         ip: String,
         clientKey: String?,
         certSha256: String?,
         system: String = "lg-webos",
-    ): Future<JSONObject> = command(
-        JSONObject()
-            .put("op", "connect")
-            .put("ip", ip)
-            .put("system", system)
-            .apply {
-                clientKey?.let { put("clientKey", it) }
-                certSha256?.let { put("certSha256", it) }
-            }
-    )
+    ): Future<JSONObject> = executor.submit<JSONObject> {
+        withMulticastLock {
+            commandBlocking(
+                JSONObject()
+                    .put("op", "connect")
+                    .put("ip", ip)
+                    .put("system", system)
+                    .apply {
+                        clientKey?.let { put("clientKey", it) }
+                        certSha256?.let { put("certSha256", it) }
+                    }
+            )
+        }
+    }
 
     fun disconnect() {
         executor.execute {

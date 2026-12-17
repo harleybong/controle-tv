@@ -5,7 +5,7 @@ nuvem, sem anúncio e sem rastreador. Interface em Kotlin e núcleo em
 Rust via NDK, reaproveitável num controle para Windows depois, com
 correções sincronizadas entre as plataformas.
 
-Versão atual: 0.1.3
+Versão atual: 0.1.4
 
 O núcleo é organizado por adaptadores de sistema de TV, um para cada
 sistema, cobrindo várias marcas de uma vez. LG webOS é o primeiro e
@@ -22,10 +22,11 @@ até alguém confirmar numa TV de verdade.
 - Início: TV salva com marca, sistema e estado, ligar ou desligar,
   TVs encontradas na rede para parear, busca automática e adicionar
   pelo IP como reserva.
-- Nome da TV: o app mostra o nome que a própria TV devolve ao
-  conectar, de qualquer marca, e dá para renomear na tela Início.
-  O nome escolhido fica só no aparelho e tem prioridade; apagar
-  volta ao nome da TV.
+- Nome da TV: o app mostra o nome real configurado na TV, vindo
+  da descoberta ou ao conectar, de qualquer marca, e dá para
+  renomear na tela Início. O nome escolhido fica só no aparelho e
+  tem prioridade; apagar volta ao nome da TV. Modelo só aparece
+  como reserva quando não há nome nenhum.
 - Controle: nome e estado da TV, Home, Voltar, Menu, ligar e
   desligar, setas grandes com OK no centro, volume com barra e
   número, mudo, atalho de teclado e mídia.
