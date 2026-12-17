@@ -104,10 +104,11 @@ class TvController(
     fun button(name: String): Future<JSONObject> =
         command(JSONObject().put("op", "button").put("name", name))
 
-    fun wake(mac: String): Future<JSONObject> = command(
+    fun wake(macs: List<String>, ip: String): Future<JSONObject> = command(
         JSONObject()
             .put("op", "wake")
-            .put("mac", mac)
+            .put("macs", JSONArray(macs))
+            .put("ip", ip)
             .apply { broadcastIp()?.let { put("broadcast", it) } }
     )
 

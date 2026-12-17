@@ -91,8 +91,26 @@ impl Session {
                 Ok(serde_json::to_value(tvs).unwrap_or(json!([])))
             }
             "wake" => {
-                let mac = texto("mac").ok_or("mac ausente")?;
-                wol::wake(&mac, texto("broadcast").as_deref())?;
+                // Aceita a lista nova de MACs, wifi e cabo, e o
+                // campo antigo de um MAC só. O IP salvo entra como
+                // destino unicast além dos broadcasts.
+                let mut macs: Vec<String> = cmd["macs"]
+                    .as_array()
+                    .map(|lista| {
+                        lista
+                            .iter()
+                            .filter_map(|m| m.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Some(mac) = texto("mac") {
+                    macs.push(mac);
+                }
+                if macs.is_empty() {
+                    return Err("mac ausente".to_string());
+                }
+                let refs: Vec<&str> = macs.iter().map(String::as_str).collect();
+                wol::wake_multi(&refs, texto("broadcast").as_deref(), texto("ip").as_deref())?;
                 Ok(json!({"sent": true}))
             }
             "connect" => {

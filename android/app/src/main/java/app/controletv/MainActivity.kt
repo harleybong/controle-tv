@@ -20,6 +20,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -292,13 +293,13 @@ class MainActivity : Activity() {
             })
             return
         }
-        val mac = tv?.mac
-        if (tv == null || mac == null) {
+        val macs = tv?.macs.orEmpty()
+        if (tv == null || macs.isEmpty()) {
             toast("Pareie com a TV ligada primeiro, para aprender o endereço dela")
             return
         }
         setStatus("Ligando a TV")
-        await(controller.wake(mac), {
+        await(controller.wake(macs, tv.ip), {
             handler.postDelayed({
                 targetName = tv.name
                 targetSystem = tv.system
@@ -423,6 +424,7 @@ class MainActivity : Activity() {
             minHeight = dp(52)
             setPadding(dp(4), dp(6), dp(4), dp(6))
             setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 if (target != Tab.HOME && saved == null) {
                     toast("Pareie uma TV primeiro")
                     tab = Tab.HOME
@@ -755,6 +757,7 @@ class MainActivity : Activity() {
                     isClickable = true
                     isFocusable = true
                     setOnClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         await(controller.withField("launch_app", "id", id), {
                             toast("Abrindo $title")
                         })
@@ -1037,7 +1040,10 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(match(), wrap()).apply {
             setMargins(dp(4), dp(4), dp(4), dp(4))
         }
-        setOnClickListener { onClick() }
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            onClick()
+        }
     }
 
     private fun pillButton(text: String, onClick: () -> Unit) =

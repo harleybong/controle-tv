@@ -19,8 +19,9 @@ data class SavedTv(
     val macWired: String?,
     val uuid: String?,
 ) {
-    /** MAC preferido para Wake-on-LAN: cabo primeiro, depois wifi. */
-    val mac: String? get() = macWired ?: macWifi
+    /** MACs para Wake-on-LAN: wifi e cabo, os dois. Mandar só para
+     * um nunca acorda a TV que está na outra interface. */
+    val macs: List<String> get() = listOfNotNull(macWifi, macWired)
 }
 
 object TvStore {
