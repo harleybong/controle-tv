@@ -205,6 +205,8 @@ class MainActivity : Activity() {
                 uuid = targetUuid
                     ?: hello?.let { strOrNull(it, "deviceUUID") }
                     ?: saved?.uuid,
+                tvName = strOrNull(info, "tv_name") ?: saved?.tvName,
+                customName = saved?.takeIf { it.ip == ip }?.customName,
             )
             saved = tv
             TvStore.save(this, tv)
@@ -283,6 +285,31 @@ class MainActivity : Activity() {
         await(controller.button(name), {}, { onRequestError(it) })
     }
 
+    /** Renomear a TV salva. O nome fica só neste aparelho e tem
+     * prioridade sobre o nome que a TV devolve; apagar o campo
+     * volta a mostrar o nome da TV. Vale para qualquer marca. */
+    private fun renameDialog(tv: SavedTv) {
+        val field = editText("Nome da TV", tv.customName ?: "", singleLine = true)
+        AlertDialog.Builder(this)
+            .setTitle("Renomear TV")
+            .setMessage(
+                "Nome na TV: " + (tv.tvName ?: "não informado") +
+                    ". Deixe vazio para usar o nome da TV."
+            )
+            .setView(field)
+            .setPositiveButton("Salvar") { _, _ ->
+                val chosen = field.text.toString().trim()
+                val updated = tv.copy(customName = chosen.ifEmpty { null })
+                saved = updated
+                TvStore.save(this, updated)
+                targetName = updated.displayName
+                render()
+                toast("Nome atualizado")
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     private fun powerToggle() {
         val tv = saved
         if (connected) {
@@ -301,7 +328,7 @@ class MainActivity : Activity() {
         setStatus("Ligando a TV")
         await(controller.wake(macs, tv.ip), {
             handler.postDelayed({
-                targetName = tv.name
+                targetName = tv.displayName
                 targetSystem = tv.system
                 targetUuid = tv.uuid
                 connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
@@ -495,7 +522,7 @@ class MainActivity : Activity() {
         saved?.let { tv ->
             val card = card()
             card.addView(sectionTitle("TV salva"))
-            card.addView(title(tv.name, 20f))
+            card.addView(title(tv.displayName, 20f))
             card.addView(
                 subtitle(
                     "${systemLabel(tv.system)} · pareada · " +
@@ -517,6 +544,7 @@ class MainActivity : Activity() {
                 powerToggle()
             }, weightParams())
             card.addView(row)
+            card.addView(button("Renomear") { renameDialog(tv) })
             column.addView(card)
         }
 
@@ -594,7 +622,7 @@ class MainActivity : Activity() {
 
     private fun tvHero(kicker: String): View =
         hero(
-            kicker, saved?.name ?: targetName,
+            kicker, saved?.displayName ?: targetName,
             systemLabel(saved?.system ?: targetSystem) +
                 if (connected) " · conectada" else " · desconectada"
         )

@@ -86,6 +86,13 @@ pub struct ConnectInfo {
     pub hello: Value,
     pub mac_wifi: Option<String>,
     pub mac_wired: Option<String>,
+    /// Nome que a própria TV devolve ao conectar, comum a todas as
+    /// marcas: cada adaptador preenche do seu protocolo, Samsung
+    /// pela API local, Android TV pelo nome do aparelho, Roku pelo
+    /// nome configurado, LG pelo SSAP. A interface mostra esse nome
+    /// quando quem usa não escolheu um nome próprio no aparelho, e
+    /// o renomear local não depende de marca nenhuma.
+    pub tv_name: Option<String>,
     /// Aviso de algo que falhou sem impedir a conexão, para a
     /// interface mostrar em vez de engolir o erro.
     pub warning: Option<String>,

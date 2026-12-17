@@ -146,6 +146,14 @@ impl LgAdapter {
             ),
         };
 
+        // Nome da própria TV, campo comum a todas as marcas. Se a
+        // consulta falhar, segue sem nome, sem aviso: é enfeite,
+        // não função.
+        let tv_name = self
+            .request("ssap://system/getSystemInfo", None)
+            .ok()
+            .and_then(|p| parse::parse_tv_name(&p));
+
         let info = ConnectInfo {
             system: TvSystem::LgWebOs.id().to_string(),
             ip: config.ip.clone(),
@@ -155,6 +163,7 @@ impl LgAdapter {
             hello,
             mac_wifi: macs["macWifi"].as_str().map(str::to_string),
             mac_wired: macs["macWired"].as_str().map(str::to_string),
+            tv_name,
             warning,
         };
         {

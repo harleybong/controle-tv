@@ -81,6 +81,23 @@ pub fn parse_volume(payload: &Value) -> Value {
     })
 }
 
+/// Nome que a TV devolve de si mesma. Na LG webOS 4.4 a resposta
+/// de system/getSystemInfo conferida na TV real não traz nome
+/// amigável, só o modelo, então friendlyName e deviceName entram
+/// primeiro para firmwares que devolvem, e o modelo é a reserva.
+pub fn parse_tv_name(payload: &Value) -> Option<String> {
+    ["friendlyName", "deviceName", "modelName"]
+        .iter()
+        .find_map(|chave| {
+            payload
+                .get(chave)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+        })
+}
+
 /// MACs da TV para o Wake-on-LAN, aprendidos com ela ligada.
 pub fn parse_macs(payload: &Value) -> Value {
     let mac = |chave: &str| {
@@ -231,6 +248,27 @@ mod tests {
         assert_eq!(volume["volume"], 2);
         assert_eq!(volume["muted"], false);
         assert_eq!(volume["scenario"], "mastervolume_ext_speaker_arc");
+    }
+
+    #[test]
+    fn nome_da_tv_com_prioridade() {
+        let completo = json!({
+            "friendlyName": "TV da sala",
+            "deviceName": "webOS TV",
+            "modelName": "65UK6540PSB"
+        });
+        assert_eq!(parse_tv_name(&completo).as_deref(), Some("TV da sala"));
+        // Formato real da webOS 4.4: sem nome amigável, só modelo.
+        let real = json!({
+            "returnValue": true,
+            "features": {"3d": false, "dvr": true},
+            "receiverType": "atsc",
+            "modelName": "65UK6540PSB",
+            "programMode": "false"
+        });
+        assert_eq!(parse_tv_name(&real).as_deref(), Some("65UK6540PSB"));
+        assert_eq!(parse_tv_name(&json!({"friendlyName": "  "})), None);
+        assert_eq!(parse_tv_name(&json!({})), None);
     }
 
     #[test]

@@ -22,6 +22,10 @@ até alguém confirmar numa TV de verdade.
 - Início: TV salva com marca, sistema e estado, ligar ou desligar,
   TVs encontradas na rede para parear, busca automática e adicionar
   pelo IP como reserva.
+- Nome da TV: o app mostra o nome que a própria TV devolve ao
+  conectar, de qualquer marca, e dá para renomear na tela Início.
+  O nome escolhido fica só no aparelho e tem prioridade; apagar
+  volta ao nome da TV.
 - Controle: nome e estado da TV, Home, Voltar, Menu, ligar e
   desligar, setas grandes com OK no centro, volume com barra e
   número, mudo, atalho de teclado e mídia.
