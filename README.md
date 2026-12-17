@@ -1,24 +1,33 @@
-# Controle TV
+# TVRemoteFree
 
-Controle remoto Android para TVs LG webOS, só na rede local, sem
-conta, sem nuvem, sem anúncio e sem rastreador. Interface em Kotlin
-e núcleo em Rust via NDK, reaproveitável num controle para Windows
-depois, com correções sincronizadas entre as plataformas.
+Controle remoto Android para TVs, só na rede local, sem conta, sem
+nuvem, sem anúncio e sem rastreador. Interface em Kotlin e núcleo em
+Rust via NDK, reaproveitável num controle para Windows depois, com
+correções sincronizadas entre as plataformas.
 
-Versão atual: 0.1.0
+Versão atual: 0.1.1
+
+O núcleo é organizado por adaptadores de sistema de TV, um para cada
+sistema, cobrindo várias marcas de uma vez. LG webOS é o primeiro e
+o testado em TV real. Na fila, nesta ordem: Samsung Tizen, Android
+TV e Google TV, Roku, e depois Philips, Sony e Panasonic conforme
+houver quem teste. Cada sistema novo entra marcado como não testado
+até alguém confirmar numa TV de verdade.
 
 ## O que faz
 
-- Abre direto na TV salva, pulando a tela de seleção. O hub continua
-  acessível pelo botão Trocar TV, com a TV salva no topo com estado
-  e ligar ou desligar, TVs encontradas na rede para parear, busca
-  automática e adicionar pelo IP como reserva.
-- Aba Controle: nome e estado da TV, ligar e desligar, Home, Voltar,
-  Menu, setas grandes com OK no centro, volume com número, mudo,
-  atalho de teclado e mídia.
-- Aba Apps e HDMI: entradas em grade no topo e lista de apps com
-  ícone e nome, abertura direta ao tocar.
-- Aba Teclado: campo grande para colar ou digitar, enviar para a TV,
+- Abre direto na TV salva, pulando a tela inicial. A navegação é em
+  barra flutuante, com quatro telas: Início, Controle, Apps e
+  Teclado.
+- Início: TV salva com marca, sistema e estado, ligar ou desligar,
+  TVs encontradas na rede para parear, busca automática e adicionar
+  pelo IP como reserva.
+- Controle: nome e estado da TV, Home, Voltar, Menu, ligar e
+  desligar, setas grandes com OK no centro, volume com barra e
+  número, mudo, atalho de teclado e mídia.
+- Apps: entradas HDMI em pílulas e grade de apps com ícone e nome,
+  abertura direta ao tocar.
+- Teclado: campo grande para colar ou digitar, enviar para a TV,
   apagar na TV e Enter. É o uso principal, colar texto sem digitar
   com o controle.
 - Descoberta SSDP com varredura da porta 3001 como reserva,
@@ -31,11 +40,13 @@ Versão atual: 0.1.0
 
 ## Como funciona por dentro
 
-O núcleo Rust, na pasta `core`, cuida de descoberta, pareamento,
-conexão SSAP em WebSocket seguro na porta 3001, soquete de botões
-persistente, teclado IME e Wake-on-LAN. A ponte com o Android fica
-em `android-jni`, por comandos JSON, no mesmo padrão do Recomp Save
-Sync. A interface Kotlin fica em `android`.
+O núcleo Rust, na pasta `core`, tem uma interface comum de adaptador
+e um adaptador por sistema de TV em `core/src/adapters`. O da LG
+cuida de descoberta SSDP, pareamento SSAP em WebSocket seguro na
+porta 3001, soquete de botões persistente, teclado IME e
+Wake-on-LAN. A ponte com o Android fica em `android-jni`, por
+comandos JSON, no mesmo padrão do Recomp Save Sync. A interface
+Kotlin fica em `android`.
 
 A chave de pareamento, o sha256 do certificado e os MACs da TV ficam
 só no armazenamento privado do app, fora de backup. Nenhum dado
@@ -76,3 +87,8 @@ e sobe o APK direto na release com `gh release upload`.
 - Ligar a TV desligada depende de Wake-on-LAN aceito pela rede e
   pela TV, com o MAC aprendido enquanto ela estava ligada.
 - Para depois: escuta privada, DLNA foto e vídeo e widget.
+
+## Apoie o projeto
+
+O TVRemoteFree é gratuito, sem anúncio e sem rastreador. Se ele te
+ajuda, dá para apoiar pelo Ko-fi: https://ko-fi.com/harleynascimento

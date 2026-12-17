@@ -1,4 +1,4 @@
-//! Ponte JNI do Controle TV.
+//! Ponte JNI do TVRemoteFree.
 //!
 //! Mesmo padrão do Recomp Save Sync: a interface Android continua em
 //! Kotlin e o Rust entra via NDK, com a fronteira em JSON. Aqui a

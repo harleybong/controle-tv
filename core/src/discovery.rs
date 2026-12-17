@@ -19,6 +19,9 @@ pub struct FoundTv {
     pub ip: String,
     pub name: String,
     pub uuid: Option<String>,
+    /// Sistema da TV, no mesmo nome gravado na TV salva. A tela usa
+    /// para mostrar marca e sistema e parear pelo adaptador certo.
+    pub system: String,
 }
 
 pub fn discover(local_ip: Option<&str>) -> Vec<FoundTv> {
@@ -90,6 +93,7 @@ pub fn parse_ssdp(texto: &str, ip: &str) -> Option<FoundTv> {
         ip: ip.to_string(),
         name: nome,
         uuid,
+        system: crate::adapter::TvSystem::LgWebOs.id().to_string(),
     })
 }
 
@@ -151,6 +155,7 @@ fn sweep(local_ip: &str) -> Vec<FoundTv> {
                     ip,
                     name: "LG TV".to_string(),
                     uuid: None,
+                    system: crate::adapter::TvSystem::LgWebOs.id().to_string(),
                 });
             }
         }
@@ -173,6 +178,7 @@ mod tests {
         assert_eq!(tv.ip, "192.168.0.10");
         assert_eq!(tv.name, "TV da Sala");
         assert_eq!(tv.uuid.as_deref(), Some("abc-123"));
+        assert_eq!(tv.system, "lg-webos");
     }
 
     #[test]

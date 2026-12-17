@@ -3,7 +3,7 @@ name = "controle-tv-android"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Ponte JNI do Controle TV: expõe o núcleo Rust ao Kotlin por comandos JSON"
+description = "Ponte JNI do TVRemoteFree: expõe o núcleo Rust ao Kotlin por comandos JSON"
 
 [lib]
 name = "controletv"

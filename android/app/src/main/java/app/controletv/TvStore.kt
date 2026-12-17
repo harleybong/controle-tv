@@ -9,6 +9,9 @@ import android.content.Context
  */
 data class SavedTv(
     val name: String,
+    /** Sistema da TV, no nome que o núcleo entende. Formato antigo
+     * sem o campo era sempre LG webOS e migra para ele. */
+    val system: String = "lg-webos",
     val ip: String,
     val clientKey: String?,
     val certSha256: String?,
@@ -32,6 +35,7 @@ object TvStore {
         val ip = p.getString("ip", null) ?: return null
         return SavedTv(
             name = p.getString("name", null) ?: "LG TV",
+            system = p.getString("system", null) ?: "lg-webos",
             ip = ip,
             clientKey = p.getString("client_key", null),
             certSha256 = p.getString("cert_sha256", null),
@@ -44,6 +48,7 @@ object TvStore {
     fun save(ctx: Context, tv: SavedTv) {
         prefs(ctx).edit()
             .putString("name", tv.name)
+            .putString("system", tv.system)
             .putString("ip", tv.ip)
             .putString("client_key", tv.clientKey)
             .putString("cert_sha256", tv.certSha256)
@@ -56,4 +61,10 @@ object TvStore {
     fun clear(ctx: Context) {
         prefs(ctx).edit().clear().apply()
     }
+}
+
+/** Nome do sistema para mostrar na tela. */
+fun systemLabel(system: String?): String = when (system) {
+    "lg-webos", null, "" -> "LG webOS"
+    else -> system
 }

@@ -63,7 +63,7 @@ class TvController(
     fun discover(): Future<JSONArray> = executor.submit<JSONArray> {
         val wifi = ctx.applicationContext
             .getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val lock = wifi.createMulticastLock("controle-tv-ssdp").apply {
+        val lock = wifi.createMulticastLock("tvremotefree-ssdp").apply {
             setReferenceCounted(false)
             acquire()
         }
@@ -83,10 +83,12 @@ class TvController(
         ip: String,
         clientKey: String?,
         certSha256: String?,
+        system: String = "lg-webos",
     ): Future<JSONObject> = command(
         JSONObject()
             .put("op", "connect")
             .put("ip", ip)
+            .put("system", system)
             .apply {
                 clientKey?.let { put("clientKey", it) }
                 certSha256?.let { put("certSha256", it) }
@@ -146,7 +148,7 @@ class TvController(
             }
         }.apply {
             isDaemon = true
-            name = "controle-tv-events"
+            name = "tvremotefree-events"
             start()
         }
     }

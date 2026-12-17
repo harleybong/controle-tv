@@ -82,7 +82,7 @@ pub fn mensagem_registro(client_key: Option<&str>) -> Value {
         "manifest": {
             "appVersion": "1.1",
             "manifestVersion": 1,
-            "deviceName": "Controle TV",
+            "deviceName": "TVRemoteFree",
             "permissions": PERMISSOES,
             "signatures": [
                 {"signature": ASSINATURA, "signatureVersion": 1}

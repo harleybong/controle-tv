@@ -39,7 +39,7 @@ object UpdateChecker {
             c.readTimeout = 15_000
             c.setRequestProperty("Accept", "application/vnd.github+json")
             c.setRequestProperty(
-                "User-Agent", "Controle-TV/${BuildConfig.VERSION_NAME} (Android)"
+                "User-Agent", "TVRemoteFree/${BuildConfig.VERSION_NAME} (Android)"
             )
             if (c.responseCode != 200) {
                 c.disconnect()
@@ -103,14 +103,14 @@ object UpdateChecker {
             c.connectTimeout = 15_000
             c.readTimeout = 120_000
             c.setRequestProperty(
-                "User-Agent", "Controle-TV/${BuildConfig.VERSION_NAME} (Android)"
+                "User-Agent", "TVRemoteFree/${BuildConfig.VERSION_NAME} (Android)"
             )
             if (c.responseCode != 200) {
                 c.disconnect()
                 return null
             }
             val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
-            val out = File(dir, "controle-tv-${release.tag}.apk")
+            val out = File(dir, "tvremotefree-${release.tag}.apk")
             c.inputStream.use { input ->
                 out.outputStream().use { output -> input.copyTo(output) }
             }

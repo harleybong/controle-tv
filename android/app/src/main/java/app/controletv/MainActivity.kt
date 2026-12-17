@@ -2,23 +2,29 @@ package app.controletv
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -29,29 +35,29 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Calendar
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 /**
- * Telas do Controle TV, no espírito das prévias aprovadas: tema
- * escuro, hub de seleção e três abas, Controle, Apps e HDMI e
- * Teclado. Com TV salva o app abre direto nela, pulando o hub. O
- * hub continua acessível pelo botão Trocar TV, com a TV salva no
- * topo, TVs encontradas na rede, busca automática e adicionar pelo
- * IP como reserva.
+ * Telas do TVRemoteFree, na interface aprovada inspirada no
+ * Nightjar: fundo escuro azulado com brilho nos cantos, cartões de
+ * vidro, destaque em degradê verde-água para azul e navegação em
+ * barra flutuante igual à do Recomp, pílula solta das bordas com
+ * ícone e nome. Quatro telas: Início, Controle, Apps e Teclado.
+ * Com TV salva o app abre direto no Controle dela, pulando o
+ * Início, que continua a um toque na barra.
  */
 class MainActivity : Activity() {
 
-    private enum class Screen { HUB, REMOTE }
-    private enum class Tab { CONTROL, APPS, KEYBOARD }
+    private enum class Tab { HOME, CONTROL, APPS, KEYBOARD }
 
     private val handler = Handler(Looper.getMainLooper())
     private val iconExecutor = Executors.newFixedThreadPool(4)
     private val iconCache = mutableMapOf<String, Bitmap>()
 
     private lateinit var controller: TvController
-    private var screen = Screen.HUB
-    private var tab = Tab.CONTROL
+    private var tab = Tab.HOME
     private var saved: SavedTv? = null
     private var connected = false
     private var status = "Procurando a TV"
@@ -64,10 +70,13 @@ class MainActivity : Activity() {
     private var keyboardText = ""
     private var ipText = ""
     private var targetName = "LG TV"
+    private var targetSystem = "lg-webos"
     private var targetUuid: String? = null
 
     private var statusLabel: TextView? = null
     private var volumeLabel: TextView? = null
+    private var volumeFill: View? = null
+    private var volumeTrack: FrameLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,21 +87,22 @@ class MainActivity : Activity() {
         saved = TvStore.saved(this)
         if (!controller.coreAvailable) {
             status = "Núcleo Rust indisponível neste APK"
-            screen = Screen.HUB
+            tab = Tab.HOME
             render()
             return
         }
         val tv = saved
         if (tv != null) {
-            // Decisão aprovada: abre direto na TV salva, pulando o hub.
-            screen = Screen.REMOTE
+            // Decisão aprovada: abre direto na TV salva.
+            tab = Tab.CONTROL
             targetName = tv.name
+            targetSystem = tv.system
             targetUuid = tv.uuid
             status = "Conectando em ${tv.name}"
             render()
-            connectTo(tv.ip, tv.clientKey, tv.certSha256)
+            connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
         } else {
-            screen = Screen.HUB
+            tab = Tab.HOME
             status = "Nenhuma TV salva ainda"
             render()
             searchTvs()
@@ -109,12 +119,12 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
-            screen == Screen.REMOTE -> {
-                screen = Screen.HUB
+            tab != Tab.HOME -> {
+                tab = Tab.HOME
                 render()
             }
             saved != null -> {
-                screen = Screen.REMOTE
+                tab = Tab.CONTROL
                 render()
             }
             else -> super.onBackPressed()
@@ -147,7 +157,7 @@ class MainActivity : Activity() {
                 }
                 val widget = payload.optJSONObject("currentWidget")
                 if (widget != null && widget.optBoolean("focus")) {
-                    if (screen == Screen.REMOTE && tab != Tab.KEYBOARD) {
+                    if (tab != Tab.KEYBOARD && saved != null) {
                         tab = Tab.KEYBOARD
                         render()
                         toast("Campo de texto aberto na TV")
@@ -173,13 +183,19 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun connectTo(ip: String, clientKey: String?, certSha256: String?) {
+    private fun connectTo(
+        ip: String,
+        clientKey: String?,
+        certSha256: String?,
+        system: String,
+    ) {
         setStatus("Conectando em $targetName")
-        await(controller.connect(ip, clientKey, certSha256), { info ->
+        await(controller.connect(ip, clientKey, certSha256, system), { info ->
             connected = true
             val hello = info.optJSONObject("hello")
             val tv = SavedTv(
                 name = targetName,
+                system = strOrNull(info, "system") ?: system,
                 ip = ip,
                 clientKey = strOrNull(info, "client_key") ?: clientKey,
                 certSha256 = strOrNull(info, "cert_sha256") ?: certSha256,
@@ -191,7 +207,7 @@ class MainActivity : Activity() {
             )
             saved = tv
             TvStore.save(this, tv)
-            screen = Screen.REMOTE
+            tab = Tab.CONTROL
             setStatus("Conectado")
             render()
             subscribeState()
@@ -220,11 +236,11 @@ class MainActivity : Activity() {
     private fun refreshAppsAndInputs() {
         await(controller.listApps(), { result ->
             apps = result
-            if (screen == Screen.REMOTE && tab == Tab.APPS) render()
+            if (tab == Tab.APPS) render()
         }, {})
         await(controller.listInputs(), { result ->
             inputs = result
-            if (screen == Screen.REMOTE && tab == Tab.APPS) render()
+            if (tab == Tab.APPS) render()
         }, {})
     }
 
@@ -232,7 +248,7 @@ class MainActivity : Activity() {
         if (searching) return
         searching = true
         setStatus("Buscando TVs na rede")
-        if (screen == Screen.HUB) render()
+        if (tab == Tab.HOME) render()
         await(controller.discover(), { result ->
             searching = false
             discovered = result
@@ -240,11 +256,11 @@ class MainActivity : Activity() {
                 if (result.length() == 0) "Nenhuma TV encontrada na rede"
                 else "Toque numa TV para parear"
             )
-            if (screen == Screen.HUB) render()
+            if (tab == Tab.HOME) render()
         }, { message ->
             searching = false
             setStatus(message)
-            if (screen == Screen.HUB) render()
+            if (tab == Tab.HOME) render()
         })
     }
 
@@ -271,8 +287,9 @@ class MainActivity : Activity() {
         await(controller.wake(mac), {
             handler.postDelayed({
                 targetName = tv.name
+                targetSystem = tv.system
                 targetUuid = tv.uuid
-                connectTo(tv.ip, tv.clientKey, tv.certSha256)
+                connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
             }, 4000)
         })
     }
@@ -337,33 +354,148 @@ class MainActivity : Activity() {
     private fun render() {
         statusLabel = null
         volumeLabel = null
-        setContentView(
-            when (screen) {
-                Screen.HUB -> hubView()
-                Screen.REMOTE -> remoteView()
-            }
+        volumeFill = null
+        volumeTrack = null
+        val root = FrameLayout(this).apply {
+            background = appBackground()
+        }
+        val content = when (tab) {
+            Tab.HOME -> homeTab()
+            Tab.CONTROL -> controlTab()
+            Tab.APPS -> appsTab()
+            Tab.KEYBOARD -> keyboardTab()
+        }
+        root.addView(
+            content,
+            FrameLayout.LayoutParams(match(), match())
         )
+        // Barra flutuante igual à do Recomp: pílula solta das
+        // bordas, sobre o conteúdo, com respiro embaixo das telas
+        // para o último item ficar visível acima dela.
+        val bar = floatingBar()
+        val params = FrameLayout.LayoutParams(match(), wrap()).apply {
+            gravity = Gravity.BOTTOM
+            setMargins(dp(16), 0, dp(16), dp(16))
+        }
+        root.addView(bar, params)
+        setContentView(root)
     }
 
-    private fun hubView(): View {
-        val column = column()
-        column.addView(title("Controle TV"))
-        column.addView(subtitle("Escolha a TV. Com TV salva, o app abre direto nela."))
+    private fun floatingBar(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = glass(radius = 999, fill = BAR_FILL)
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            elevation = dp(12).toFloat()
+        }
+        bar.addView(barButton("⌂", "Início", Tab.HOME), weightParams(margin = 2))
+        bar.addView(barButton("✥", "Controle", Tab.CONTROL), weightParams(margin = 2))
+        bar.addView(barButton("▦", "Apps", Tab.APPS), weightParams(margin = 2))
+        bar.addView(barButton("⌨", "Teclado", Tab.KEYBOARD), weightParams(margin = 2))
+        return bar
+    }
+
+    private fun barButton(icon: String, label: String, target: Tab): Button {
+        val selected = tab == target
+        return Button(this).apply {
+            text = "$icon\n$label"
+            isAllCaps = false
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setLineSpacing(0f, 1.15f)
+            setTextColor(if (selected) ON_ACCENT else MUTED)
+            background = if (selected) accentGradient(radius = 999)
+            else glass(radius = 999, fill = Color.TRANSPARENT, stroke = false)
+            minHeight = dp(52)
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            setOnClickListener {
+                if (target != Tab.HOME && saved == null) {
+                    toast("Pareie uma TV primeiro")
+                    tab = Tab.HOME
+                } else {
+                    tab = target
+                }
+                render()
+                if (tab == Tab.HOME) searchTvs()
+                if (tab == Tab.APPS && apps == null) refreshAppsAndInputs()
+                if (tab == Tab.CONTROL) refreshVolume()
+            }
+        }
+    }
+
+    private fun header(): View {
+        val row = row()
+        val logo = TextView(this).apply {
+            val text = SpannableString("TVRemoteFree")
+            text.setSpan(
+                ForegroundColorSpan(TEAL), 8, text.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            this.text = text
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(TEXT)
+            letterSpacing = -0.02f
+        }
+        row.addView(logo, LinearLayout.LayoutParams(0, wrap(), 1f))
+        row.addView(pill("v${BuildConfig.VERSION_NAME}", muted = true))
+        return row
+    }
+
+    private fun hero(kicker: String, titleText: String, sub: String): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = heroGradient()
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            layoutParams = LinearLayout.LayoutParams(match(), wrap()).apply {
+                setMargins(0, dp(14), 0, dp(12))
+            }
+        }
+        card.addView(kickerText(kicker))
+        card.addView(title(titleText, 24f))
+        if (sub.isNotEmpty()) card.addView(subtitle(sub))
         statusLabel = statusText()
-        column.addView(statusLabel)
+        card.addView(statusLabel)
+        return card
+    }
+
+    private fun greeting(): String =
+        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 5..11 -> "Bom dia"
+            in 12..17 -> "Boa tarde"
+            else -> "Boa noite"
+        }
+
+    private fun homeTab(): View {
+        val column = column()
+        column.addView(header())
+        column.addView(
+            hero(
+                "Suas TVs", greeting(),
+                "Só rede local. Sem conta, sem nuvem."
+            )
+        )
 
         saved?.let { tv ->
-            column.addView(sectionTitle("TV salva"))
             val card = card()
+            card.addView(sectionTitle("TV salva"))
             card.addView(title(tv.name, 20f))
-            card.addView(subtitle("${tv.ip} · ${if (connected) "conectada" else "desconectada"}"))
+            card.addView(
+                subtitle(
+                    "${systemLabel(tv.system)} · pareada · " +
+                        if (connected) "ligada" else "desconectada"
+                )
+            )
             val row = row()
             row.addView(button("Abrir controle", primary = true) {
-                screen = Screen.REMOTE
+                tab = Tab.CONTROL
                 targetName = tv.name
+                targetSystem = tv.system
                 targetUuid = tv.uuid
                 render()
-                if (!connected) connectTo(tv.ip, tv.clientKey, tv.certSha256)
+                if (!connected) {
+                    connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
+                }
             }, weightParams())
             row.addView(button(if (connected) "Desligar" else "Ligar") {
                 powerToggle()
@@ -372,8 +504,9 @@ class MainActivity : Activity() {
             column.addView(card)
         }
 
-        column.addView(sectionTitle("TVs na rede"))
-        column.addView(
+        val found = card()
+        found.addView(sectionTitle("Encontradas agora"))
+        found.addView(
             button(if (searching) "Buscando" else "Buscar TVs", primary = true) {
                 searchTvs()
             }
@@ -382,101 +515,88 @@ class MainActivity : Activity() {
             val tv = discovered.optJSONObject(i) ?: continue
             val name = tv.optString("name", "LG TV")
             val ip = tv.optString("ip")
-            val card = card()
-            card.addView(title(name, 18f))
-            card.addView(subtitle(ip))
-            card.addView(button("Parear", primary = true) {
+            val system = strOrNull(tv, "system") ?: "lg-webos"
+            val line = row()
+            val names = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            names.addView(title(name, 16f))
+            names.addView(subtitle("${systemLabel(system)} · ainda não pareada"))
+            line.addView(names, LinearLayout.LayoutParams(0, wrap(), 1f))
+            line.addView(button("Parear", primary = true) {
                 targetName = name
+                targetSystem = system
                 targetUuid = strOrNull(tv, "uuid")
                 val same = saved?.takeIf { it.ip == ip }
-                connectTo(ip, same?.clientKey, same?.certSha256)
+                connectTo(ip, same?.clientKey, same?.certSha256, system)
             })
-            column.addView(card)
+            found.addView(line)
         }
         if (!searching && discovered.length() == 0) {
-            column.addView(subtitle("Nenhuma TV encontrada ainda. Confira se ela está ligada e na mesma rede."))
+            found.addView(
+                subtitle("Nenhuma TV encontrada ainda. Confira se ela está ligada e na mesma rede.")
+            )
         }
+        column.addView(found)
 
-        column.addView(sectionTitle("Adicionar pelo IP"))
+        val add = card()
+        add.addView(sectionTitle("Adicionar pelo IP"))
         val ipField = editText("Exemplo: 192.168.0.10", ipText, singleLine = true)
         ipField.inputType = InputType.TYPE_CLASS_PHONE
         ipField.addTextChangedListener(simpleWatcher { ipText = it })
-        column.addView(ipField)
-        column.addView(button("Parear pelo IP") {
+        add.addView(ipField)
+        add.addView(button("Parear pelo IP") {
             val ip = ipText.trim()
             if (ip.isEmpty()) {
                 toast("Digite o IP da TV")
             } else {
                 targetName = "LG TV"
+                targetSystem = "lg-webos"
                 targetUuid = null
                 val same = saved?.takeIf { it.ip == ip }
-                connectTo(ip, same?.clientKey, same?.certSha256)
+                connectTo(ip, same?.clientKey, same?.certSha256, targetSystem)
             }
         })
+        column.addView(add)
 
-        column.addView(spacer(24))
-        column.addView(subtitle("Versão ${BuildConfig.VERSION_NAME} · só rede local, sem conta e sem anúncio"))
-        column.addView(button("Verificar atualização") { checkUpdateManual() })
+        val footer = row()
+        footer.addView(button("Verificar atualização") {
+            checkUpdateManual()
+        }, weightParams())
+        footer.addView(button("Apoie o projeto") {
+            // Ko-fi só abre o navegador ao tocar, sem rastreador.
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://ko-fi.com/harleynascimento"))
+            )
+        }, weightParams())
+        column.addView(footer)
+        column.addView(
+            subtitle("Versão ${BuildConfig.VERSION_NAME} · só rede local, sem conta e sem anúncio")
+        )
         return scroll(column)
     }
 
-    private fun remoteView(): View {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BG)
-        }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(8))
-        }
-        val names = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        names.addView(title(saved?.name ?: targetName, 20f))
-        statusLabel = statusText()
-        names.addView(statusLabel)
-        header.addView(names, LinearLayout.LayoutParams(0, wrap(), 1f))
-        header.addView(button("Trocar TV") {
-            screen = Screen.HUB
-            render()
-            searchTvs()
-        })
-        header.addView(button(if (connected) "Desligar" else "Ligar", primary = true) {
-            powerToggle()
-        })
-        root.addView(header)
-
-        val content = when (tab) {
-            Tab.CONTROL -> controlTab()
-            Tab.APPS -> appsTab()
-            Tab.KEYBOARD -> keyboardTab()
-        }
-        root.addView(
-            content,
-            LinearLayout.LayoutParams(match(), 0, 1f)
+    private fun tvHero(kicker: String): View =
+        hero(
+            kicker, saved?.name ?: targetName,
+            systemLabel(saved?.system ?: targetSystem) +
+                if (connected) " · conectada" else " · desconectada"
         )
-
-        val tabs = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(SURFACE)
-            setPadding(dp(8), dp(8), dp(8), dp(10))
-        }
-        tabs.addView(tabButton("Controle", Tab.CONTROL), weightParams())
-        tabs.addView(tabButton("Apps e HDMI", Tab.APPS), weightParams())
-        tabs.addView(tabButton("Teclado", Tab.KEYBOARD), weightParams())
-        root.addView(tabs)
-        return root
-    }
 
     private fun controlTab(): View {
         val column = column()
+        column.addView(header())
+        column.addView(tvHero("Controle"))
         val top = row()
         top.addView(button("Home") { sendButton("HOME") }, weightParams())
         top.addView(button("Voltar") { sendButton("BACK") }, weightParams())
         top.addView(button("Menu") { sendButton("MENU") }, weightParams())
+        top.addView(button(if (connected) "Desligar" else "Ligar") {
+            powerToggle()
+        }, weightParams())
         column.addView(top)
 
+        val padCard = card()
         val dpad = GridLayout(this).apply {
             columnCount = 3
             rowCount = 3
@@ -501,23 +621,44 @@ class MainActivity : Activity() {
         cell(null)
         cell(bigButton("▼") { sendButton("DOWN") })
         cell(null)
-        column.addView(dpad)
+        padCard.addView(dpad)
+        column.addView(padCard)
 
+        val volumeCard = card()
+        volumeCard.addView(sectionTitle("Volume"))
         val volumeRow = row()
         volumeRow.addView(bigButton("−") {
             sendButton("VOLUMEDOWN")
             handler.postDelayed({ refreshVolume() }, 400)
-        }, weightParams())
-        volumeLabel = title(volume?.toString() ?: "-", 28f).apply {
-            gravity = Gravity.CENTER
+        })
+        val track = FrameLayout(this).apply {
+            background = glass(radius = 999, fill = TRACK, stroke = false)
         }
-        volumeRow.addView(volumeLabel, weightParams())
+        val fill = View(this).apply {
+            background = accentGradient(radius = 999)
+        }
+        track.addView(
+            fill,
+            FrameLayout.LayoutParams(0, dp(8))
+        )
+        volumeTrack = track
+        volumeFill = fill
+        volumeRow.addView(
+            track,
+            LinearLayout.LayoutParams(0, dp(8), 1f).apply {
+                setMargins(dp(10), 0, dp(10), 0)
+            }
+        )
+        volumeLabel = title(volume?.toString() ?: "-", 22f).apply {
+            gravity = Gravity.CENTER
+            minWidth = dp(40)
+        }
+        volumeRow.addView(volumeLabel)
         volumeRow.addView(bigButton("+") {
             sendButton("VOLUMEUP")
             handler.postDelayed({ refreshVolume() }, 400)
-        }, weightParams())
-        column.addView(volumeRow)
-
+        })
+        volumeCard.addView(volumeRow)
         val second = row()
         second.addView(button(if (muted) "Som ligado" else "Mudo") {
             sendButton("MUTE")
@@ -527,25 +668,33 @@ class MainActivity : Activity() {
             tab = Tab.KEYBOARD
             render()
         }, weightParams())
-        column.addView(second)
+        volumeCard.addView(second)
+        column.addView(volumeCard)
+        updateVolumeLabel()
 
-        column.addView(sectionTitle("Mídia"))
+        val mediaCard = card()
+        mediaCard.addView(sectionTitle("Mídia"))
         val media = row()
         media.addView(button("|◀◀") { sendButton("REWIND") }, weightParams())
         media.addView(button("▶") { sendButton("PLAY") }, weightParams())
         media.addView(button("❚❚") { sendButton("PAUSE") }, weightParams())
         media.addView(button("■") { sendButton("STOP") }, weightParams())
         media.addView(button("▶▶|") { sendButton("FASTFORWARD") }, weightParams())
-        column.addView(media)
+        mediaCard.addView(media)
+        column.addView(mediaCard)
         return scroll(column)
     }
 
     private fun appsTab(): View {
         val column = column()
-        column.addView(sectionTitle("Entradas"))
+        column.addView(header())
+        column.addView(tvHero("Entradas e apps"))
+
+        val inputsCard = card()
+        inputsCard.addView(sectionTitle("Entradas"))
         val entradas = inputs
         if (entradas == null || entradas.length() == 0) {
-            column.addView(subtitle("Carregando entradas"))
+            inputsCard.addView(subtitle("Carregando entradas"))
         } else {
             val grid = GridLayout(this).apply { columnCount = 3 }
             for (i in 0 until entradas.length()) {
@@ -559,34 +708,36 @@ class MainActivity : Activity() {
                     width = 0
                     setMargins(dp(4), dp(4), dp(4), dp(4))
                 }
-                grid.addView(button(label) {
+                grid.addView(pillButton(label) {
                     await(controller.withField("switch_input", "id", id), {
                         toast("Entrada $label")
                     })
                 }, params)
             }
-            column.addView(grid)
+            inputsCard.addView(grid)
         }
+        column.addView(inputsCard)
 
+        val appsCard = card()
         val header = row()
-        header.addView(sectionTitle("Apps"), weightParams())
+        header.addView(sectionTitle("Apps da TV"), weightParams())
         header.addView(button("Atualizar") { refreshAppsAndInputs() })
-        column.addView(header)
+        appsCard.addView(header)
 
         val lista = apps
         if (lista == null || lista.length() == 0) {
-            column.addView(subtitle("Carregando apps"))
+            appsCard.addView(subtitle("Carregando apps"))
         } else {
+            val grid = GridLayout(this).apply { columnCount = 4 }
             for (i in 0 until lista.length()) {
                 val app = lista.optJSONObject(i) ?: continue
                 val id = app.optString("id")
                 val title = app.optString("title", id)
                 val iconUrl = strOrNull(app, "icon")
-                val rowView = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = rounded(SURFACE)
-                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
                     isClickable = true
                     isFocusable = true
                     setOnClickListener {
@@ -596,39 +747,50 @@ class MainActivity : Activity() {
                     }
                 }
                 val icon = ImageView(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                    layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    background = rounded(SURFACE_ALT)
+                    background = glass(radius = 16)
+                    clipToOutline = true
                     tag = iconUrl
                 }
                 loadIcon(icon, iconUrl)
-                rowView.addView(icon)
-                rowView.addView(
-                    title(title, 17f).apply {
-                        setPadding(dp(14), 0, 0, 0)
-                    },
-                    LinearLayout.LayoutParams(0, wrap(), 1f)
-                )
-                val params = LinearLayout.LayoutParams(match(), wrap())
-                params.setMargins(0, dp(4), 0, dp(4))
-                column.addView(rowView, params)
+                cell.addView(icon)
+                cell.addView(TextView(this).apply {
+                    text = title
+                    textSize = 11f
+                    setTextColor(SUBTEXT)
+                    gravity = Gravity.CENTER
+                    maxLines = 2
+                    setPadding(0, dp(5), 0, 0)
+                })
+                val params = GridLayout.LayoutParams(
+                    GridLayout.spec(GridLayout.UNDEFINED, 1f),
+                    GridLayout.spec(GridLayout.UNDEFINED)
+                ).apply { width = 0 }
+                grid.addView(cell, params)
             }
+            appsCard.addView(grid)
         }
+        column.addView(appsCard)
         return scroll(column)
     }
 
     private fun keyboardTab(): View {
         val column = column()
-        column.addView(sectionTitle("Escrever na TV"))
+        column.addView(header())
         column.addView(
-            subtitle("Cole ou digite aqui e envie para o campo aberto na TV.")
+            hero(
+                "Teclado", "Escrever na TV",
+                "Cole o texto aqui e ele entra no campo aberto."
+            )
         )
-        val field = editText("Texto para a TV", keyboardText, singleLine = false)
+        val card = card()
+        val field = editText("Cole ou digite aqui...", keyboardText, singleLine = false)
         field.minLines = 6
         field.gravity = Gravity.TOP
         field.addTextChangedListener(simpleWatcher { keyboardText = it })
-        column.addView(field)
-        column.addView(button("Colar da área de transferência") {
+        card.addView(field)
+        card.addView(button("Colar da área de transferência") {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
                 as ClipboardManager
             val text = clipboard.primaryClip
@@ -642,7 +804,7 @@ class MainActivity : Activity() {
                 field.setSelection(text.length)
             }
         })
-        column.addView(button("Enviar para a TV", primary = true) {
+        card.addView(button("Enviar para a TV", primary = true) {
             val text = keyboardText
             if (text.isEmpty()) {
                 toast("Digite ou cole um texto primeiro")
@@ -664,10 +826,19 @@ class MainActivity : Activity() {
                 toast("Enter enviado")
             })
         }, weightParams())
-        column.addView(row)
-        column.addView(
-            subtitle("O teclado da TV pode se comportar diferente em cada app. Se um campo não aceitar, tente enviar de novo com o campo focado.")
+        card.addView(row)
+        column.addView(card)
+
+        val how = card()
+        how.addView(sectionTitle("Como funciona"))
+        how.addView(
+            subtitle(
+                "Quando um campo de texto abre na TV, esta tela abre " +
+                    "sozinha. Na LG o texto entra de uma vez; nas outras " +
+                    "marcas, do jeito que cada TV permite."
+            )
         )
+        column.addView(how)
         return scroll(column)
     }
 
@@ -703,15 +874,40 @@ class MainActivity : Activity() {
     private fun match() = ViewGroup.LayoutParams.MATCH_PARENT
     private fun wrap() = ViewGroup.LayoutParams.WRAP_CONTENT
 
-    private fun weightParams() =
+    private fun weightParams(margin: Int = 4) =
         LinearLayout.LayoutParams(0, wrap(), 1f).apply {
-            setMargins(dp(4), dp(4), dp(4), dp(4))
+            setMargins(dp(margin), dp(margin), dp(margin), dp(margin))
         }
+
+    /** Fundo escuro azulado com brilho índigo no topo e
+     * verde-azulado embaixo, como na prévia aprovada. */
+    private fun appBackground(): LayerDrawable {
+        val base = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(BG_TOP, BG_BOTTOM)
+        )
+        val glowTop = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = dp(340).toFloat()
+            setGradientCenter(0.85f, 0f)
+            colors = intArrayOf(GLOW_INDIGO, Color.TRANSPARENT)
+        }
+        val glowBottom = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = dp(300).toFloat()
+            setGradientCenter(0.05f, 1f)
+            colors = intArrayOf(GLOW_TEAL, Color.TRANSPARENT)
+        }
+        return LayerDrawable(arrayOf(base, glowTop, glowBottom))
+    }
 
     private fun column() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(BG)
-        setPadding(dp(16), dp(16), dp(16), dp(24))
+        // Respiro embaixo para o último item ficar visível acima
+        // da barra flutuante, lição do Recomp.
+        setPadding(dp(16), dp(18), dp(16), dp(118))
     }
 
     private fun row() = LinearLayout(this).apply {
@@ -720,51 +916,95 @@ class MainActivity : Activity() {
     }
 
     private fun scroll(content: View) = ScrollView(this).apply {
-        setBackgroundColor(BG)
         isFillViewport = true
         addView(content)
     }
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(SURFACE)
+        background = glass(radius = 18)
         setPadding(dp(14), dp(12), dp(14), dp(12))
         layoutParams = LinearLayout.LayoutParams(match(), wrap()).apply {
             setMargins(0, dp(6), 0, dp(6))
         }
     }
 
-    private fun rounded(color: Int, radius: Int = 14) =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(radius).toFloat()
-            setColor(color)
-        }
+    /** Cartão de vidro: fundo branco bem transparente, borda clara. */
+    private fun glass(
+        radius: Int = 14,
+        fill: Int = GLASS_FILL,
+        stroke: Boolean = true,
+    ) = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(radius).toFloat()
+        setColor(fill)
+        if (stroke) setStroke(dp(1), GLASS_STROKE)
+    }
+
+    private fun accentGradient(radius: Int = 14) = GradientDrawable(
+        GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(TEAL, SKY)
+    ).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun heroGradient() = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(HERO_TEAL, HERO_INDIGO, GLASS_FILL)
+    ).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(20).toFloat()
+        setStroke(dp(1), GLASS_STROKE)
+    }
 
     private fun title(text: String, size: Float = 26f) = TextView(this).apply {
         this.text = text
         textSize = size
         setTextColor(TEXT)
         typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = -0.02f
         setPadding(0, dp(4), 0, dp(4))
     }
 
-    private fun sectionTitle(text: String) = title(text, 18f).apply {
-        setPadding(0, dp(18), 0, dp(6))
+    private fun kickerText(text: String) = TextView(this).apply {
+        this.text = text.uppercase()
+        textSize = 11f
+        setTextColor(TEAL_SOFT)
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.14f
+    }
+
+    private fun sectionTitle(text: String) = TextView(this).apply {
+        this.text = text.uppercase()
+        textSize = 12f
+        setTextColor(MUTED)
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.12f
+        setPadding(0, dp(6), 0, dp(8))
     }
 
     private fun subtitle(text: String) = TextView(this).apply {
         this.text = text
-        textSize = 14f
-        setTextColor(MUTED)
+        textSize = 13f
+        setTextColor(SUBTEXT)
         setPadding(0, dp(2), 0, dp(8))
     }
 
     private fun statusText() = TextView(this).apply {
         text = status
-        textSize = 14f
+        textSize = 13f
         setTextColor(if (connected) GREEN else MUTED)
-        setPadding(0, dp(2), 0, dp(8))
+        setPadding(0, dp(2), 0, dp(2))
+    }
+
+    private fun pill(text: String, muted: Boolean = false) = TextView(this).apply {
+        this.text = text
+        textSize = 11f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(if (muted) MUTED else TEAL_SOFT)
+        background = glass(radius = 999, fill = if (muted) GLASS_FILL else PILL_FILL)
+        setPadding(dp(10), dp(4), dp(10), dp(4))
     }
 
     private fun button(
@@ -774,9 +1014,10 @@ class MainActivity : Activity() {
     ) = Button(this).apply {
         this.text = text
         isAllCaps = false
-        textSize = 15f
-        setTextColor(Color.WHITE)
-        background = rounded(if (primary) BLUE else SURFACE_ALT)
+        textSize = 14f
+        typeface = if (primary) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        setTextColor(if (primary) ON_ACCENT else TEXT)
+        background = if (primary) accentGradient() else glass()
         minHeight = dp(48)
         setPadding(dp(12), dp(8), dp(12), dp(8))
         layoutParams = LinearLayout.LayoutParams(match(), wrap()).apply {
@@ -785,27 +1026,22 @@ class MainActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
+    private fun pillButton(text: String, onClick: () -> Unit) =
+        button(text, onClick = onClick).apply {
+            background = glass(radius = 999)
+            minHeight = dp(44)
+        }
+
     private fun bigButton(
         text: String,
         primary: Boolean = false,
         onClick: () -> Unit,
     ) = button(text, primary, onClick).apply {
-        textSize = 22f
+        textSize = 20f
         typeface = Typeface.DEFAULT_BOLD
         minHeight = dp(64)
-    }
-
-    private fun tabButton(text: String, target: Tab): Button {
-        val selected = tab == target
-        return button(text, primary = selected) {
-            tab = target
-            render()
-            if (target == Tab.APPS && apps == null) refreshAppsAndInputs()
-            if (target == Tab.CONTROL) refreshVolume()
-        }.apply {
-            setTextColor(if (selected) Color.WHITE else MUTED)
-            if (!selected) background = rounded(SURFACE)
-        }
+        background = if (primary) accentGradient(radius = 16)
+        else glass(radius = 16)
     }
 
     private fun editText(hint: String, value: String, singleLine: Boolean) =
@@ -814,19 +1050,15 @@ class MainActivity : Activity() {
             setText(value)
             setSelection(value.length)
             setSingleLine(singleLine)
-            textSize = 17f
+            textSize = 16f
             setTextColor(TEXT)
             setHintTextColor(MUTED)
-            background = rounded(SURFACE)
+            background = glass(radius = 16, fill = FIELD_FILL)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(match(), wrap()).apply {
                 setMargins(dp(4), dp(6), dp(4), dp(6))
             }
         }
-
-    private fun spacer(height: Int) = View(this).apply {
-        layoutParams = LinearLayout.LayoutParams(match(), dp(height))
-    }
 
     private fun simpleWatcher(onChange: (String) -> Unit) =
         object : android.text.TextWatcher {
@@ -854,6 +1086,14 @@ class MainActivity : Activity() {
 
     private fun updateVolumeLabel() {
         volumeLabel?.text = volume?.toString() ?: "-"
+        val track = volumeTrack ?: return
+        val fill = volumeFill ?: return
+        track.post {
+            val fraction = (volume ?: 0).coerceIn(0, 100) / 100f
+            fill.layoutParams = FrameLayout.LayoutParams(
+                (track.width * fraction).toInt(), dp(8)
+            )
+        }
     }
 
     private fun toast(text: String) {
@@ -866,12 +1106,25 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private val BG = Color.parseColor("#0B0F14")
-        private val SURFACE = Color.parseColor("#151C24")
-        private val SURFACE_ALT = Color.parseColor("#1F2933")
-        private val BLUE = Color.parseColor("#2F7CF6")
-        private val TEXT = Color.parseColor("#F2F5F8")
-        private val MUTED = Color.parseColor("#9AA7B4")
-        private val GREEN = Color.parseColor("#4ADE80")
+        private val BG_TOP = Color.parseColor("#0B1020")
+        private val BG_BOTTOM = Color.parseColor("#070A14")
+        private val GLOW_INDIGO = Color.parseColor("#552B3A6B")
+        private val GLOW_TEAL = Color.parseColor("#44123A4A")
+        private val GLASS_FILL = Color.parseColor("#14FFFFFF")
+        private val GLASS_STROKE = Color.parseColor("#24FFFFFF")
+        private val BAR_FILL = Color.parseColor("#D912182C")
+        private val FIELD_FILL = Color.parseColor("#4D000000")
+        private val TRACK = Color.parseColor("#1FFFFFFF")
+        private val PILL_FILL = Color.parseColor("#245EEAD4")
+        private val HERO_TEAL = Color.parseColor("#335EEAD4")
+        private val HERO_INDIGO = Color.parseColor("#386366F1")
+        private val TEAL = Color.parseColor("#5EEAD4")
+        private val TEAL_SOFT = Color.parseColor("#8BE9D8")
+        private val SKY = Color.parseColor("#38BDF8")
+        private val ON_ACCENT = Color.parseColor("#06251F")
+        private val TEXT = Color.parseColor("#EEF2FF")
+        private val SUBTEXT = Color.parseColor("#B9C4E2")
+        private val MUTED = Color.parseColor("#93A4C7")
+        private val GREEN = Color.parseColor("#34D399")
     }
 }
