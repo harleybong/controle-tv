@@ -174,6 +174,41 @@ mod tests {
     }
 
     #[test]
+    fn apps_e_entradas_no_formato_da_prova() {
+        // Formato conferido na TV real em 2026-12-17: payload de
+        // apps com subscribed e muitos campos extras por item, e
+        // entradas com subList. O parse só usa id, title, label e
+        // icon, e ignora o resto.
+        let apps_payload = json!({
+            "returnValue": true,
+            "subscribed": true,
+            "launchPoints": [
+                {"id": "com.webos.app.livetv", "title": "Live TV",
+                 "icon": "http://tv/icon.png", "launchPointId": "x",
+                 "systemApp": true, "removable": false, "params": {}},
+                {"id": "netflix", "title": "Netflix", "icon": "",
+                 "largeIcon": "http://tv/grande.png"}
+            ]
+        });
+        let apps = parse_apps(&apps_payload);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].id, "com.webos.app.livetv");
+        assert_eq!(apps[1].icon, None);
+        let entradas_payload = json!({
+            "returnValue": true,
+            "devices": [
+                {"id": "AV_1", "label": "AV", "connected": false,
+                 "subCount": 0, "subList": []},
+                {"id": "HDMI_1", "label": "PC", "connected": true,
+                 "appId": "com.webos.app.hdmi1", "port": 1}
+            ]
+        });
+        let entradas = parse_inputs(&entradas_payload);
+        assert_eq!(entradas.len(), 2);
+        assert_eq!(entradas[1].label, "PC");
+    }
+
+    #[test]
     fn entradas_hdmi() {
         let payload = json!({"devices": [
             {"id": "HDMI_1", "label": "PC"},

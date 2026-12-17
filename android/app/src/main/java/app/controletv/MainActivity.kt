@@ -433,7 +433,7 @@ class MainActivity : Activity() {
                 }
                 render()
                 if (tab == Tab.HOME) searchTvs()
-                if (tab == Tab.APPS && apps == null) refreshAppsAndInputs()
+                if (tab == Tab.APPS && (apps == null || apps?.length() == 0)) refreshAppsAndInputs()
                 if (tab == Tab.CONTROL) refreshVolume()
             }
         }
@@ -709,10 +709,17 @@ class MainActivity : Activity() {
         val inputsCard = card()
         inputsCard.addView(sectionTitle("Entradas"))
         val entradas = inputs
-        if (entradas == null || entradas.length() == 0) {
+        if (entradas == null) {
             inputsCard.addView(subtitle("Carregando entradas"))
+        } else if (entradas.length() == 0) {
+            inputsCard.addView(subtitle("A TV não devolveu entradas. Toque em Atualizar."))
         } else {
-            val grid = GridLayout(this).apply { columnCount = 3 }
+            // Largura cheia: com wrap e células de largura 0 com
+            // peso, a grade colapsa para zero e some da tela.
+            val grid = GridLayout(this).apply {
+                columnCount = 3
+                layoutParams = LinearLayout.LayoutParams(match(), wrap())
+            }
             for (i in 0 until entradas.length()) {
                 val input = entradas.optJSONObject(i) ?: continue
                 val id = input.optString("id")
@@ -741,10 +748,15 @@ class MainActivity : Activity() {
         appsCard.addView(header)
 
         val lista = apps
-        if (lista == null || lista.length() == 0) {
+        if (lista == null) {
             appsCard.addView(subtitle("Carregando apps"))
+        } else if (lista.length() == 0) {
+            appsCard.addView(subtitle("A TV não devolveu apps. Toque em Atualizar."))
         } else {
-            val grid = GridLayout(this).apply { columnCount = 4 }
+            val grid = GridLayout(this).apply {
+                columnCount = 4
+                layoutParams = LinearLayout.LayoutParams(match(), wrap())
+            }
             for (i in 0 until lista.length()) {
                 val app = lista.optJSONObject(i) ?: continue
                 val id = app.optString("id")
