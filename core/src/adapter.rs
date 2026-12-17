@@ -86,6 +86,9 @@ pub struct ConnectInfo {
     pub hello: Value,
     pub mac_wifi: Option<String>,
     pub mac_wired: Option<String>,
+    /// Aviso de algo que falhou sem impedir a conexão, para a
+    /// interface mostrar em vez de engolir o erro.
+    pub warning: Option<String>,
 }
 
 /// Contrato de um adaptador de sistema de TV.

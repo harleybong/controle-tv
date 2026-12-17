@@ -209,6 +209,7 @@ class MainActivity : Activity() {
             TvStore.save(this, tv)
             tab = Tab.CONTROL
             setStatus("Conectado")
+            strOrNull(info, "warning")?.let { toast(it) }
             render()
             subscribeState()
             refreshVolume()
@@ -233,15 +234,28 @@ class MainActivity : Activity() {
         }, {})
     }
 
+    // Erro de requisição aparece na tela. Se foi queda de conexão,
+    // o estado vira desconectado em vez de fingir que está tudo bem.
+    private fun onRequestError(message: String) {
+        toast(message)
+        if (message.contains("caiu") || message.contains("não respondeu") ||
+            message.contains("sem conexão") || message.contains("falha ao enviar")
+        ) {
+            connected = false
+            setStatus("Desconectado")
+            render()
+        }
+    }
+
     private fun refreshAppsAndInputs() {
         await(controller.listApps(), { result ->
             apps = result
             if (tab == Tab.APPS) render()
-        }, {})
+        }, { onRequestError(it) })
         await(controller.listInputs(), { result ->
             inputs = result
             if (tab == Tab.APPS) render()
-        }, {})
+        }, { onRequestError(it) })
     }
 
     private fun searchTvs() {
@@ -265,7 +279,7 @@ class MainActivity : Activity() {
     }
 
     private fun sendButton(name: String) {
-        await(controller.button(name), {}, { toast(it) })
+        await(controller.button(name), {}, { onRequestError(it) })
     }
 
     private fun powerToggle() {

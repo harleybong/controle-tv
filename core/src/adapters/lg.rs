@@ -131,10 +131,20 @@ impl LgAdapter {
         self.spawn_reader(conn);
 
         // Aprende os MACs com a TV ligada, para o Wake-on-LAN depois.
-        let macs = self
+        // Se falhar, a conexão continua, mas o erro vai no aviso em
+        // vez de sumir: sem MAC o Wake-on-LAN não funciona e quem
+        // usa precisa saber.
+        let (macs, warning) = match self
             .request("ssap://com.webos.service.connectionmanager/getinfo", None)
-            .map(|p| parse::parse_macs(&p))
-            .unwrap_or_else(|_| json!({"macWifi": null, "macWired": null}));
+        {
+            Ok(p) => (parse::parse_macs(&p), None),
+            Err(e) => (
+                json!({"macWifi": null, "macWired": null}),
+                Some(format!(
+                    "conectou, mas não deu para ler os endereços de rede da TV: {e}. Ligar por Wake-on-LAN pode não funcionar."
+                )),
+            ),
+        };
 
         let info = ConnectInfo {
             system: TvSystem::LgWebOs.id().to_string(),
@@ -145,6 +155,7 @@ impl LgAdapter {
             hello,
             mac_wifi: macs["macWifi"].as_str().map(str::to_string),
             mac_wired: macs["macWired"].as_str().map(str::to_string),
+            warning,
         };
         {
             let mut cfg = self.config.lock().unwrap();
@@ -338,9 +349,17 @@ impl LgAdapter {
             conn.pending.lock().unwrap().remove(&id);
             return Err(e);
         }
-        let resposta = rx
-            .recv_timeout(Duration::from_secs(10))
-            .map_err(|_| format!("a TV não respondeu a {uri}"))?;
+        let resposta = match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(r) => r,
+            Err(_) => {
+                // Sem resposta em 10 segundos a conexão não é
+                // confiável: marca caída para o estado não mentir e
+                // a próxima requisição reconectar.
+                conn.pending.lock().unwrap().remove(&id);
+                conn.alive.store(false, Ordering::SeqCst);
+                return Err(format!("a TV não respondeu a {uri}"));
+            }
+        };
         if resposta["type"] == "error" {
             return Err(resposta["error"]
                 .as_str()

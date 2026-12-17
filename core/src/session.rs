@@ -6,7 +6,7 @@
 //! sistema da TV salva. Trocar de sistema troca o adaptador, sem a
 //! interface precisar saber.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
@@ -17,7 +17,13 @@ use crate::wol;
 use crate::Result;
 
 pub struct Session {
-    adapter: Mutex<Box<dyn TvAdapter>>,
+    // A trava protege só a troca do adaptador e é segurada por
+    // instantes: quem chama clona o Arc e solta a trava antes de
+    // executar. Segurar a trava durante poll_events, que espera até
+    // 1 segundo em loop na thread de eventos, famintava todo
+    // comando, porque mutex do Rust não é justo. Foi o defeito da
+    // v0.1.1: conectava, mas botão e apps nunca ganhavam a trava.
+    adapter: Mutex<Arc<dyn TvAdapter>>,
 }
 
 impl Default for Session {
@@ -29,30 +35,37 @@ impl Default for Session {
 impl Session {
     pub fn new() -> Self {
         Session {
-            adapter: Mutex::new(adapters::create(TvSystem::default())),
+            adapter: Mutex::new(Arc::from(adapters::create(TvSystem::default()))),
         }
     }
 
+    fn adapter(&self) -> Arc<dyn TvAdapter> {
+        self.adapter.lock().unwrap().clone()
+    }
+
     pub fn system(&self) -> TvSystem {
-        self.adapter.lock().unwrap().system()
+        self.adapter().system()
     }
 
     pub fn is_connected(&self) -> bool {
-        self.adapter.lock().unwrap().is_connected()
+        self.adapter().is_connected()
     }
 
     pub fn disconnect(&self) {
-        self.adapter.lock().unwrap().disconnect();
+        self.adapter().disconnect();
     }
 
     /// Configura a TV e conecta. Se o sistema mudou, o adaptador
     /// antigo é desligado e o novo entra no lugar.
     pub fn connect(&self, config: TvConfig) -> Result<ConnectInfo> {
-        let mut adapter = self.adapter.lock().unwrap();
-        if adapter.system() != config.system {
-            adapter.disconnect();
-            *adapter = adapters::create(config.system);
-        }
+        let adapter = {
+            let mut atual = self.adapter.lock().unwrap();
+            if atual.system() != config.system {
+                atual.disconnect();
+                *atual = Arc::from(adapters::create(config.system));
+            }
+            atual.clone()
+        };
         adapter.configure(config);
         adapter.connect()
     }
@@ -97,7 +110,7 @@ impl Session {
                 Ok(json!({"disconnected": true}))
             }
             "status" => {
-                let adapter = self.adapter.lock().unwrap();
+                let adapter = self.adapter();
                 Ok(json!({
                     "connected": adapter.is_connected(),
                     "system": adapter.system().id(),
@@ -108,18 +121,16 @@ impl Session {
             }
             "button" => {
                 let nome = texto("name").ok_or("name ausente")?;
-                self.adapter.lock().unwrap().button(&nome)?;
+                self.adapter().button(&nome)?;
                 Ok(json!({"sent": true}))
             }
             "poll_events" => {
                 let eventos = self
-                    .adapter
-                    .lock()
-                    .unwrap()
+                    .adapter()
                     .poll_events(cmd["waitMs"].as_u64().unwrap_or(0));
                 Ok(json!(eventos))
             }
-            _ => self.adapter.lock().unwrap().command(op, &cmd),
+            _ => self.adapter().command(op, &cmd),
         }
     }
 }
@@ -147,6 +158,80 @@ mod tests {
         assert_eq!(saida["result"]["system"], "lg-webos");
         assert_eq!(saida["result"]["capabilities"]["tested"], true);
         assert_eq!(saida["result"]["version"], crate::VERSION);
+    }
+
+    /// Adaptador falso cujo poll_events espera o tempo inteiro,
+    /// igual ao da LG sem eventos na fila.
+    struct AdaptadorLento {
+        botoes: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl TvAdapter for AdaptadorLento {
+        fn system(&self) -> TvSystem {
+            TvSystem::LgWebOs
+        }
+        fn capabilities(&self) -> crate::adapter::Capabilities {
+            crate::adapter::Capabilities {
+                buttons: true,
+                apps: true,
+                inputs: true,
+                volume: true,
+                keyboard: true,
+                wake_on_lan: true,
+                tested: true,
+            }
+        }
+        fn configure(&self, _config: TvConfig) {}
+        fn connect(&self) -> Result<ConnectInfo> {
+            Err("sem TV no teste".to_string())
+        }
+        fn disconnect(&self) {}
+        fn is_connected(&self) -> bool {
+            true
+        }
+        fn button(&self, name: &str) -> Result<()> {
+            self.botoes.lock().unwrap().push(name.to_string());
+            Ok(())
+        }
+        fn poll_events(&self, wait_ms: u64) -> Vec<Value> {
+            std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+            Vec::new()
+        }
+        fn command(&self, _op: &str, _cmd: &Value) -> Result<Value> {
+            Ok(json!({}))
+        }
+    }
+
+    #[test]
+    fn comando_nao_espera_poll_events() {
+        // Regressão da v0.1.1: poll_events segurava o mutex do
+        // adaptador durante a espera e a thread de eventos chamava
+        // em loop, então botão e apps nunca executavam.
+        let botoes = Arc::new(Mutex::new(Vec::new()));
+        let session = Arc::new(Session {
+            adapter: Mutex::new(Arc::new(AdaptadorLento {
+                botoes: botoes.clone(),
+            })),
+        });
+        let recolhedor = session.clone();
+        let fio = std::thread::spawn(move || {
+            for _ in 0..5 {
+                recolhedor.command_json(r#"{"op":"poll_events","waitMs":1000}"#);
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let inicio = std::time::Instant::now();
+        let saida: Value =
+            serde_json::from_str(&session.command_json(r#"{"op":"button","name":"UP"}"#)).unwrap();
+        assert_eq!(saida["ok"], true);
+        assert!(
+            inicio.elapsed() < std::time::Duration::from_millis(500),
+            "botão esperou {:?} atrás do poll_events",
+            inicio.elapsed()
+        );
+        assert_eq!(botoes.lock().unwrap().as_slice(), ["UP"]);
+        drop(session);
+        let _ = fio.join();
     }
 
     #[test]
