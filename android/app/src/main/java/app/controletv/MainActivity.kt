@@ -778,30 +778,36 @@ class MainActivity : Activity() {
         } else if (entradas.length() == 0) {
             inputsCard.addView(subtitle("A TV não devolveu entradas. Toque em Atualizar."))
         } else {
-            // Largura cheia: com wrap e células de largura 0 com
-            // peso, a grade colapsa para zero e some da tela.
-            val grid = GridLayout(this).apply {
-                columnCount = 3
-                layoutParams = LinearLayout.LayoutParams(match(), wrap())
-            }
-            for (i in 0 until entradas.length()) {
-                val input = entradas.optJSONObject(i) ?: continue
-                val id = input.optString("id")
-                val label = input.optString("label", id)
-                val params = GridLayout.LayoutParams(
-                    GridLayout.spec(GridLayout.UNDEFINED, 1f),
-                    GridLayout.spec(GridLayout.UNDEFINED)
-                ).apply {
-                    width = 0
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
+            // Linhas horizontais na mão, 3 por linha. GridLayout
+            // programático deixou as células invisíveis na TV real
+            // mesmo com a lista cheia, então saiu daqui.
+            var i = 0
+            while (i < entradas.length()) {
+                val linha = row()
+                linha.layoutParams = LinearLayout.LayoutParams(match(), wrap())
+                var coluna = 0
+                while (coluna < 3 && i < entradas.length()) {
+                    val input = entradas.optJSONObject(i)
+                    i++
+                    coluna++
+                    if (input == null) {
+                        linha.addView(View(this), weightParams())
+                        continue
+                    }
+                    val id = input.optString("id")
+                    val label = input.optString("label", id)
+                    linha.addView(pillButton(label) {
+                        await(controller.withField("switch_input", "id", id), {
+                            toast("Entrada $label")
+                        })
+                    }, weightParams())
                 }
-                grid.addView(pillButton(label) {
-                    await(controller.withField("switch_input", "id", id), {
-                        toast("Entrada $label")
-                    })
-                }, params)
+                while (coluna < 3) {
+                    linha.addView(View(this), weightParams())
+                    coluna++
+                }
+                inputsCard.addView(linha)
             }
-            inputsCard.addView(grid)
         }
         column.addView(inputsCard)
 
@@ -817,12 +823,21 @@ class MainActivity : Activity() {
         } else if (lista.length() == 0) {
             appsCard.addView(subtitle("A TV não devolveu apps. Toque em Atualizar."))
         } else {
-            val grid = GridLayout(this).apply {
-                columnCount = 4
-                layoutParams = LinearLayout.LayoutParams(match(), wrap())
-            }
-            for (i in 0 until lista.length()) {
-                val app = lista.optJSONObject(i) ?: continue
+            // Linhas horizontais na mão, 4 por linha, mesmo motivo
+            // das entradas: nada de GridLayout programático aqui.
+            var i = 0
+            while (i < lista.length()) {
+              val linha = row()
+              linha.layoutParams = LinearLayout.LayoutParams(match(), wrap())
+              var coluna = 0
+              while (coluna < 4 && i < lista.length()) {
+                val app = lista.optJSONObject(i)
+                i++
+                coluna++
+                if (app == null) {
+                    linha.addView(View(this), weightParams())
+                    continue
+                }
                 val id = app.optString("id")
                 val title = app.optString("title", id)
                 val iconUrl = strOrNull(app, "icon")
@@ -856,13 +871,14 @@ class MainActivity : Activity() {
                     maxLines = 2
                     setPadding(0, dp(5), 0, 0)
                 })
-                val params = GridLayout.LayoutParams(
-                    GridLayout.spec(GridLayout.UNDEFINED, 1f),
-                    GridLayout.spec(GridLayout.UNDEFINED)
-                ).apply { width = 0 }
-                grid.addView(cell, params)
+                linha.addView(cell, weightParams())
+              }
+              while (coluna < 4) {
+                linha.addView(View(this), weightParams())
+                coluna++
+              }
+              appsCard.addView(linha)
             }
-            appsCard.addView(grid)
         }
         column.addView(appsCard)
         return scroll(column)
