@@ -12,7 +12,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -36,11 +36,59 @@ struct Pointer {
     alive: Arc<AtomicBool>,
 }
 
+/// Fila de eventos com aviso: quem recolhe dorme na Condvar até um
+/// evento chegar ou o prazo vencer, sem laço de espera ativa.
+struct EventQueue {
+    fila: Mutex<VecDeque<Value>>,
+    aviso: Condvar,
+}
+
+impl EventQueue {
+    fn new() -> Self {
+        EventQueue {
+            fila: Mutex::new(VecDeque::new()),
+            aviso: Condvar::new(),
+        }
+    }
+
+    fn push(&self, evento: Value) {
+        if let Ok(mut fila) = self.fila.lock() {
+            if fila.len() > 200 {
+                fila.pop_front();
+            }
+            fila.push_back(evento);
+            self.aviso.notify_all();
+        }
+    }
+
+    fn drain_wait(&self, wait_ms: u64) -> Vec<Value> {
+        let fim = Instant::now() + Duration::from_millis(wait_ms);
+        let mut fila = match self.fila.lock() {
+            Ok(f) => f,
+            Err(_) => return Vec::new(),
+        };
+        loop {
+            if !fila.is_empty() {
+                return fila.drain(..).collect();
+            }
+            let restante = fim.saturating_duration_since(Instant::now());
+            if restante.is_zero() {
+                return Vec::new();
+            }
+            let (guard, _) = match self.aviso.wait_timeout(fila, restante) {
+                Ok(par) => par,
+                Err(_) => return Vec::new(),
+            };
+            fila = guard;
+        }
+    }
+}
+
 pub struct LgAdapter {
     config: Mutex<TvConfig>,
     conn: Mutex<Option<Arc<Connection>>>,
     pointer: Mutex<Option<Arc<Pointer>>>,
-    events: Arc<Mutex<VecDeque<Value>>>,
+    events: Arc<EventQueue>,
     last_info: Mutex<Option<ConnectInfo>>,
     next_id: AtomicU64,
 }
@@ -57,7 +105,7 @@ impl LgAdapter {
             config: Mutex::new(TvConfig::default()),
             conn: Mutex::new(None),
             pointer: Mutex::new(None),
-            events: Arc::new(Mutex::new(VecDeque::new())),
+            events: Arc::new(EventQueue::new()),
             last_info: Mutex::new(None),
             next_id: AtomicU64::new(1),
         }
@@ -68,12 +116,7 @@ impl LgAdapter {
     }
 
     fn push_event(&self, evento: Value) {
-        if let Ok(mut fila) = self.events.lock() {
-            if fila.len() > 200 {
-                fila.pop_front();
-            }
-            fila.push_back(evento);
-        }
+        self.events.push(evento);
     }
 
     pub fn is_connected(&self) -> bool {
@@ -269,14 +312,7 @@ impl LgAdapter {
                             Some(tx) => {
                                 let _ = tx.send(msg);
                             }
-                            None => {
-                                if let Ok(mut fila) = events.lock() {
-                                    if fila.len() > 200 {
-                                        fila.pop_front();
-                                    }
-                                    fila.push_back(msg);
-                                }
-                            }
+                            None => events.push(msg),
                         }
                     }
                     Leitura::Timeout => std::thread::sleep(Duration::from_millis(10)),
@@ -297,9 +333,7 @@ impl LgAdapter {
                     "error": "a conexão com a TV caiu"
                 }));
             }
-            if let Ok(mut fila) = events.lock() {
-                fila.push_back(json!({"type": "disconnected"}));
-            }
+            events.push(json!({"type": "disconnected"}));
         });
     }
 
@@ -411,19 +445,7 @@ impl LgAdapter {
     }
 
     pub fn poll_events(&self, wait_ms: u64) -> Vec<Value> {
-        let fim = Instant::now() + Duration::from_millis(wait_ms);
-        loop {
-            {
-                let mut fila = self.events.lock().unwrap();
-                if !fila.is_empty() {
-                    return fila.drain(..).collect();
-                }
-            }
-            if Instant::now() >= fim {
-                return Vec::new();
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        self.events.drain_wait(wait_ms)
     }
 
     fn ensure_pointer(&self) -> Result<Arc<Pointer>> {
@@ -695,5 +717,39 @@ mod tests {
     fn poll_events_vazio_nao_trava() {
         let session = LgAdapter::new();
         assert!(session.poll_events(0).is_empty());
+    }
+
+    #[test]
+    fn fila_de_eventos_acorda_quem_espera() {
+        let fila = Arc::new(EventQueue::new());
+        let espera = fila.clone();
+        let inicio = Instant::now();
+        let leitor = std::thread::spawn(move || espera.drain_wait(5_000));
+        std::thread::sleep(Duration::from_millis(50));
+        fila.push(json!({"type": "connected"}));
+        let eventos = leitor.join().unwrap();
+        assert_eq!(eventos.len(), 1);
+        assert!(inicio.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn desconectar_marca_estado_e_preserva_a_fila() {
+        // Reconexão na volta ao app depende disto: estado honesto
+        // depois da queda e eventos guardados para entregar.
+        let adapter = LgAdapter::new();
+        adapter.push_event(json!({"type": "disconnected"}));
+        adapter.disconnect();
+        assert!(!adapter.is_connected());
+        let eventos = adapter.poll_events(0);
+        assert_eq!(eventos.len(), 1);
+        assert_eq!(eventos[0]["type"], "disconnected");
+    }
+
+    #[test]
+    fn fila_de_eventos_respeita_o_prazo() {
+        let fila = EventQueue::new();
+        let inicio = Instant::now();
+        assert!(fila.drain_wait(60).is_empty());
+        assert!(inicio.elapsed() >= Duration::from_millis(50));
     }
 }

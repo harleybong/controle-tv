@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.LruCache
 import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
@@ -55,12 +56,19 @@ class MainActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val iconExecutor = Executors.newFixedThreadPool(4)
-    private val iconCache = mutableMapOf<String, Bitmap>()
+    // Ícones já reduzidos ao tamanho de exibição, teto de 4 MB:
+    // remontar a aba não baixa nem decodifica de novo.
+    private val iconCache = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
 
     private lateinit var controller: TvController
     private var tab = Tab.HOME
     private var saved: SavedTv? = null
     private var connected = false
+    private var connecting = false
+    private var turnedOffByUser = false
+    private var foreground = false
     private var status = "Procurando a TV"
     private var volume: Int? = null
     private var muted = false
@@ -86,7 +94,6 @@ class MainActivity : Activity() {
         controller = TvController(this) { event ->
             runOnUiThread { onTvEvent(event) }
         }
-        controller.startEvents()
         saved = TvStore.saved(this)
         if (!controller.coreAvailable) {
             status = "Núcleo Rust indisponível neste APK"
@@ -112,6 +119,80 @@ class MainActivity : Activity() {
             searchTvs()
         }
         checkUpdateAutomatic()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        if (!::controller.isInitialized) return
+        // Eventos só em primeiro plano. Na volta, a fila do núcleo
+        // entrega o que chegou, inclusive campo de texto focado na
+        // TV, que abre a aba Teclado pelo caminho de sempre.
+        controller.startEvents()
+        // A conexão costuma cair com o app em segundo plano, wifi
+        // economizando energia ou a TV fechando o soquete parado, e
+        // nada reconectava na volta. Agora reconecta sozinho com a
+        // chave guardada, sem novo aviso de pareamento.
+        if (saved != null && controller.coreAvailable &&
+            !connecting && !turnedOffByUser
+        ) {
+            if (!connected) {
+                reconnectSaved()
+            } else {
+                verifyConnection()
+            }
+        }
+    }
+
+    override fun onPause() {
+        foreground = false
+        if (::controller.isInitialized) controller.stopEvents()
+        super.onPause()
+    }
+
+    /** Confere se a conexão que a tela acha viva ainda vive no
+     * núcleo e na TV. Morta de qualquer lado, reconecta. */
+    private fun verifyConnection() {
+        await(controller.simple("status"), { result ->
+            if (!result.optBoolean("connected", false)) {
+                connected = false
+                reconnectSaved()
+            } else {
+                await(controller.simple("get_volume"), { volumeResult ->
+                    volume = volumeResult.optInt("volume", -1)
+                        .takeIf { it >= 0 }
+                    muted = volumeResult.optBoolean("muted", false)
+                    updateVolumeLabel()
+                }, {
+                    connected = false
+                    reconnectSaved()
+                })
+            }
+        }, {
+            connected = false
+            reconnectSaved()
+        })
+    }
+
+    /** Reconecta na TV salva sem trocar de aba, com nova tentativa
+     * curta se a TV recusar a primeira, comum logo depois de o
+     * soquete antigo cair. */
+    private fun reconnectSaved(tentativa: Int = 0) {
+        val tv = saved ?: return
+        if (connecting || turnedOffByUser) return
+        targetName = tv.displayName
+        targetTvName = tv.tvName
+        targetSystem = tv.system
+        targetUuid = tv.uuid
+        setStatus("Reconectando em ${tv.displayName}")
+        // Limpa soquete e estado velhos no núcleo antes, senão o
+        // conectar devolve a conexão morta guardada. A fila de
+        // comandos é uma só, então a ordem se mantém.
+        controller.disconnect()
+        connectTo(
+            tv.ip, tv.clientKey, tv.certSha256, tv.system,
+            keepTab = true, retry = tentativa,
+        )
     }
 
     override fun onDestroy() {
@@ -192,10 +273,15 @@ class MainActivity : Activity() {
         clientKey: String?,
         certSha256: String?,
         system: String,
+        keepTab: Boolean = false,
+        retry: Int = -1,
     ) {
-        setStatus("Conectando em $targetName")
+        connecting = true
+        if (retry < 0) setStatus("Conectando em $targetName")
         await(controller.connect(ip, clientKey, certSha256, system), { info ->
+            connecting = false
             connected = true
+            turnedOffByUser = false
             val hello = info.optJSONObject("hello")
             val same = saved?.takeIf { it.ip == ip }
             val model = strOrNull(info, "tv_model") ?: same?.tvModel
@@ -223,17 +309,29 @@ class MainActivity : Activity() {
             targetName = tv.displayName
             targetTvName = tv.tvName
             TvStore.save(this, tv)
-            tab = Tab.CONTROL
+            if (!keepTab) tab = Tab.CONTROL
             setStatus("Conectado")
             strOrNull(info, "warning")?.let { toast(it) }
+            // Apps e entradas carregam só ao abrir a aba Apps.
+            // Zerar aqui evita mostrar lista de outra TV ou velha.
+            apps = null
+            inputs = null
             render()
             subscribeState()
             refreshVolume()
-            refreshAppsAndInputs()
         }, { message ->
+            connecting = false
             connected = false
-            setStatus(message)
-            render()
+            if (retry in 0..1 && foreground && !turnedOffByUser) {
+                setStatus("Reconectando em $targetName")
+                render()
+                handler.postDelayed({
+                    if (foreground && !connected) reconnectSaved(retry + 1)
+                }, 2000)
+            } else {
+                setStatus(message)
+                render()
+            }
         })
     }
 
@@ -346,6 +444,7 @@ class MainActivity : Activity() {
         if (connected) {
             await(controller.simple("turn_off"), {
                 connected = false
+                turnedOffByUser = true
                 setStatus("TV desligada")
                 render()
             })
@@ -953,19 +1052,21 @@ class MainActivity : Activity() {
 
     private fun loadIcon(view: ImageView, url: String?) {
         if (url.isNullOrBlank()) return
-        iconCache[url]?.let {
+        iconCache.get(url)?.let {
             view.setImageBitmap(it)
             return
         }
+        val alvo = dp(52)
         iconExecutor.execute {
             try {
                 val c = URL(url).openConnection() as HttpURLConnection
                 c.connectTimeout = 5000
                 c.readTimeout = 5000
-                val bitmap = c.inputStream.use { BitmapFactory.decodeStream(it) }
+                val bytes = c.inputStream.use { it.readBytes() }
                 c.disconnect()
+                val bitmap = decodeIcon(bytes, alvo)
                 if (bitmap != null) {
-                    iconCache[url] = bitmap
+                    iconCache.put(url, bitmap)
                     runOnUiThread {
                         if (view.tag == url) view.setImageBitmap(bitmap)
                     }
@@ -973,6 +1074,30 @@ class MainActivity : Activity() {
             } catch (_: Exception) {
             }
         }
+    }
+
+    /** Decodifica já reduzindo para perto do tamanho de exibição,
+     * em vez de guardar o ícone da TV no tamanho cheio. */
+    private fun decodeIcon(bytes: ByteArray, alvo: Int): Bitmap? {
+        val limites = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, limites)
+        if (limites.outWidth <= 0 || limites.outHeight <= 0) return null
+        var amostra = 1
+        while (limites.outWidth / (amostra * 2) >= alvo &&
+            limites.outHeight / (amostra * 2) >= alvo
+        ) {
+            amostra *= 2
+        }
+        val opcoes = BitmapFactory.Options().apply { inSampleSize = amostra }
+        val bruto = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opcoes)
+            ?: return null
+        if (bruto.width <= alvo && bruto.height <= alvo) return bruto
+        val escala = alvo.toFloat() / maxOf(bruto.width, bruto.height)
+        val largura = (bruto.width * escala).toInt().coerceAtLeast(1)
+        val altura = (bruto.height * escala).toInt().coerceAtLeast(1)
+        val reduzido = Bitmap.createScaledBitmap(bruto, largura, altura, true)
+        if (reduzido !== bruto) bruto.recycle()
+        return reduzido
     }
 
     // ---------- peças de interface ----------

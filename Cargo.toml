@@ -3,7 +3,7 @@ members = ["core", "android-jni"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 license = "MIT"
 
@@ -11,4 +11,5 @@ license = "MIT"
 lto = "fat"
 codegen-units = 1
 strip = true
-opt-level = 3
+opt-level = "s"
+panic = "abort"

@@ -17,8 +17,10 @@
 //! }
 //! ```
 //!
-//! Erros voltam como JSON {"ok": false, "error": "..."} e pânico no
-//! núcleo vira erro JSON também, nunca derruba o app pela JNI.
+//! Erros voltam como JSON {"ok": false, "error": "..."}. O perfil
+//! release usa panic abort para encolher a biblioteca, então um
+//! pânico no núcleo derruba o processo em vez de virar erro JSON:
+//! o catch_unwind abaixo só protege builds de depuração.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

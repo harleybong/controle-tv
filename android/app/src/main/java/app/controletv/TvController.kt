@@ -140,9 +140,23 @@ class TvController(
         commandArrayBlocking(JSONObject().put("op", "list_inputs"))
     }
 
-    /** Começa a recolher eventos: pareamento, volume, teclado, queda. */
+    /**
+     * Começa a recolher eventos: pareamento, volume, teclado, queda.
+     * Só com o app em primeiro plano; em segundo plano ninguém
+     * recolhe e a fila do núcleo guarda os eventos para a volta.
+     * A espera longa é barata porque o núcleo dorme até um evento
+     * chegar, sem laço de espera ativa.
+     */
+    @Synchronized
     fun startEvents() {
-        if (polling || !coreAvailable) return
+        if (!coreAvailable) return
+        val atual = eventThread
+        if (atual != null && atual.isAlive) {
+            // Thread anterior ainda saindo da espera: reaproveita,
+            // para nunca existirem duas recolhendo ao mesmo tempo.
+            polling = true
+            return
+        }
         polling = true
         eventThread = Thread {
             while (polling) {
@@ -150,7 +164,7 @@ class TvController(
                     val raw = RustCore.nativeCommand(
                         sessionId,
                         JSONObject().put("op", "poll_events")
-                            .put("waitMs", 1000).toString()
+                            .put("waitMs", 5000).toString()
                     ) ?: continue
                     val out = JSONObject(raw)
                     val events = out.optJSONArray("result") ?: continue
@@ -168,9 +182,9 @@ class TvController(
         }
     }
 
+    @Synchronized
     fun stopEvents() {
         polling = false
-        eventThread = null
     }
 
     fun close() {

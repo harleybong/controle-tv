@@ -11,8 +11,8 @@ android {
         applicationId = "app.controletv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
         ndk {
             // Primeira versão só arm64, o aparelho de uso. Outros ABIs
             // entram quando houver quem use.
@@ -61,7 +61,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             if (hasSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -106,5 +107,6 @@ tasks.named("preBuild") {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
+    # Só o FileProvider do androidx.core é usado, sem extensões Kotlin.
+    implementation("androidx.core:core:1.13.1")
 }
