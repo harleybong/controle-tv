@@ -107,6 +107,6 @@ tasks.named("preBuild") {
 }
 
 dependencies {
-    # Só o FileProvider do androidx.core é usado, sem extensões Kotlin.
+    // Só o FileProvider do androidx.core é usado, sem extensões Kotlin.
     implementation("androidx.core:core:1.13.1")
 }
