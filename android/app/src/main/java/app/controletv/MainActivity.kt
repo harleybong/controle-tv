@@ -707,7 +707,7 @@ class MainActivity : Activity() {
                 targetUuid = strOrNull(tv, "uuid")
                 val same = saved?.takeIf { it.ip == ip }
                 connectTo(ip, same?.clientKey, same?.certSha256, system)
-            })
+            }, wrapParams())
             found.addView(line)
         }
         if (!searching && discovered.length() == 0) {
@@ -809,7 +809,7 @@ class MainActivity : Activity() {
         volumeRow.addView(bigButton("−") {
             sendButton("VOLUMEDOWN")
             handler.postDelayed({ refreshVolume() }, 400)
-        })
+        }, fixedParams(64))
         val track = FrameLayout(this).apply {
             background = glass(radius = 999, fill = TRACK, stroke = false)
         }
@@ -832,11 +832,11 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             minWidth = dp(40)
         }
-        volumeRow.addView(volumeLabel)
+        volumeRow.addView(volumeLabel, fixedParams(48))
         volumeRow.addView(bigButton("+") {
             sendButton("VOLUMEUP")
             handler.postDelayed({ refreshVolume() }, 400)
-        })
+        }, fixedParams(64))
         volumeCard.addView(volumeRow)
         val second = row()
         second.addView(button(if (muted) "Som ligado" else "Mudo") {
@@ -913,7 +913,7 @@ class MainActivity : Activity() {
         val appsCard = card()
         val header = row()
         header.addView(sectionTitle("Apps da TV"), weightParams())
-        header.addView(button("Atualizar") { refreshAppsAndInputs() })
+        header.addView(button("Atualizar") { refreshAppsAndInputs() }, wrapParams())
         appsCard.addView(header)
 
         val lista = apps
@@ -1110,6 +1110,20 @@ class MainActivity : Activity() {
 
     private fun weightParams(margin: Int = 4) =
         LinearLayout.LayoutParams(0, wrap(), 1f).apply {
+            setMargins(dp(margin), dp(margin), dp(margin), dp(margin))
+        }
+
+    // Botão nasce com largura cheia para coluna vertical. Em linha
+    // horizontal é obrigatório passar parâmetro, senão o primeiro
+    // botão toma a linha inteira e empurra o resto para fora, como
+    // aconteceu com o botão de aumentar volume na v0.1.5.
+    private fun wrapParams(margin: Int = 4) =
+        LinearLayout.LayoutParams(wrap(), wrap()).apply {
+            setMargins(dp(margin), dp(margin), dp(margin), dp(margin))
+        }
+
+    private fun fixedParams(widthDp: Int, margin: Int = 4) =
+        LinearLayout.LayoutParams(dp(widthDp), wrap()).apply {
             setMargins(dp(margin), dp(margin), dp(margin), dp(margin))
         }
 
