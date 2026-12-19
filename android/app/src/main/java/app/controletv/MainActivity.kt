@@ -70,7 +70,6 @@ class MainActivity : Activity() {
     private var turnedOffByUser = false
     private var foreground = false
     private var status = "Procurando a TV"
-    private var volume: Int? = null
     private var muted = false
     private var discovered = JSONArray()
     private var searching = false
@@ -85,9 +84,6 @@ class MainActivity : Activity() {
     private var targetUuid: String? = null
 
     private var statusLabel: TextView? = null
-    private var volumeLabel: TextView? = null
-    private var volumeFill: View? = null
-    private var volumeTrack: FrameLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -159,10 +155,7 @@ class MainActivity : Activity() {
                 reconnectSaved()
             } else {
                 await(controller.simple("get_volume"), { volumeResult ->
-                    volume = volumeResult.optInt("volume", -1)
-                        .takeIf { it >= 0 }
-                    muted = volumeResult.optBoolean("muted", false)
-                    updateVolumeLabel()
+                    setMuted(volumeResult.optBoolean("muted", false))
                 }, {
                     connected = false
                     reconnectSaved()
@@ -235,10 +228,21 @@ class MainActivity : Activity() {
             else -> {
                 val payload = event.optJSONObject("payload") ?: return
                 if (payload.has("volume") || payload.has("volumeStatus")) {
-                    volume = payload.optInt("volume", volume ?: -1)
-                        .takeIf { it >= 0 } ?: volume
-                    muted = payload.optBoolean("muted", muted)
-                    updateVolumeLabel()
+                    // Só o mudo entra na tela. Com alto-falante
+                    // externo por ARC, o número que o SSAP devolve
+                    // é um contador da TV, não o nível real do
+                    // aparelho de som, então número e barra de
+                    // volume saíram da interface em vez de mentir.
+                    val status = payload.optJSONObject("volumeStatus")
+                    setMuted(when {
+                        payload.has("muted") ->
+                            payload.optBoolean("muted", muted)
+                        status != null && status.has("muteStatus") ->
+                            status.optBoolean("muteStatus", muted)
+                        payload.has("muteStatus") ->
+                            payload.optBoolean("muteStatus", muted)
+                        else -> muted
+                    })
                 }
                 val widget = payload.optJSONObject("currentWidget")
                 if (widget != null && widget.optBoolean("focus")) {
@@ -340,11 +344,19 @@ class MainActivity : Activity() {
         await(controller.simple("ime_subscribe"), {})
     }
 
+    /** Mudo vindo da TV, com a tela de Controle redesenhada só
+     * quando o estado muda de verdade. */
+    private fun setMuted(value: Boolean) {
+        if (muted == value) return
+        muted = value
+        if (tab == Tab.CONTROL) render()
+    }
+
+    /** Atualiza só o estado de mudo vindo da TV. O nível numérico
+     * não é exibido: em saída externa ele não é o nível real. */
     private fun refreshVolume() {
         await(controller.simple("get_volume"), { result ->
-            volume = result.optInt("volume", -1).takeIf { it >= 0 }
-            muted = result.optBoolean("muted", false)
-            updateVolumeLabel()
+            setMuted(result.optBoolean("muted", false))
         }, {})
     }
 
@@ -526,9 +538,6 @@ class MainActivity : Activity() {
 
     private fun render() {
         statusLabel = null
-        volumeLabel = null
-        volumeFill = null
-        volumeTrack = null
         val root = FrameLayout(this).apply {
             background = appBackground()
         }
@@ -806,37 +815,19 @@ class MainActivity : Activity() {
         val volumeCard = card()
         volumeCard.addView(sectionTitle("Volume"))
         val volumeRow = row()
+        // Sem número e sem barra: com som externo por ARC a TV só
+        // conta os toques e não lê o nível real do aparelho, como
+        // a leitura na TV real mostrou com supportvolume falso.
+        // Menos e mais dividem a linha e continuam mandando o
+        // botão de sempre.
         volumeRow.addView(bigButton("−") {
             sendButton("VOLUMEDOWN")
             handler.postDelayed({ refreshVolume() }, 400)
-        }, fixedParams(64))
-        val track = FrameLayout(this).apply {
-            background = glass(radius = 999, fill = TRACK, stroke = false)
-        }
-        val fill = View(this).apply {
-            background = accentGradient(radius = 999)
-        }
-        track.addView(
-            fill,
-            FrameLayout.LayoutParams(0, dp(8))
-        )
-        volumeTrack = track
-        volumeFill = fill
-        volumeRow.addView(
-            track,
-            LinearLayout.LayoutParams(0, dp(8), 1f).apply {
-                setMargins(dp(10), 0, dp(10), 0)
-            }
-        )
-        volumeLabel = title(volume?.toString() ?: "-", 22f).apply {
-            gravity = Gravity.CENTER
-            minWidth = dp(40)
-        }
-        volumeRow.addView(volumeLabel, fixedParams(48))
+        }, weightParams())
         volumeRow.addView(bigButton("+") {
             sendButton("VOLUMEUP")
             handler.postDelayed({ refreshVolume() }, 400)
-        }, fixedParams(64))
+        }, weightParams())
         volumeCard.addView(volumeRow)
         val second = row()
         second.addView(button(if (muted) "Som ligado" else "Mudo") {
@@ -849,7 +840,6 @@ class MainActivity : Activity() {
         }, weightParams())
         volumeCard.addView(second)
         column.addView(volumeCard)
-        updateVolumeLabel()
 
         val mediaCard = card()
         mediaCard.addView(sectionTitle("Mídia"))
@@ -1332,18 +1322,6 @@ class MainActivity : Activity() {
         statusLabel?.apply {
             this.text = text
             setTextColor(if (connected) GREEN else MUTED)
-        }
-    }
-
-    private fun updateVolumeLabel() {
-        volumeLabel?.text = volume?.toString() ?: "-"
-        val track = volumeTrack ?: return
-        val fill = volumeFill ?: return
-        track.post {
-            val fraction = (volume ?: 0).coerceIn(0, 100) / 100f
-            fill.layoutParams = FrameLayout.LayoutParams(
-                (track.width * fraction).toInt(), dp(8)
-            )
         }
     }
 

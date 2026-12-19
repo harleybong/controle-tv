@@ -11,8 +11,8 @@ android {
         applicationId = "app.controletv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.1.6"
+        versionCode = 8
+        versionName = "0.1.7"
         ndk {
             // Primeira versão só arm64, o aparelho de uso. Outros ABIs
             // entram quando houver quem use.

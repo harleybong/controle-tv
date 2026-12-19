@@ -5,7 +5,7 @@ nuvem, sem anúncio e sem rastreador. Interface em Kotlin e núcleo em
 Rust via NDK, reaproveitável num controle para Windows depois, com
 correções sincronizadas entre as plataformas.
 
-Versão atual: 0.1.6
+Versão atual: 0.1.7
 
 O núcleo é organizado por adaptadores de sistema de TV, um para cada
 sistema, cobrindo várias marcas de uma vez. LG webOS é o primeiro e
@@ -28,8 +28,9 @@ até alguém confirmar numa TV de verdade.
   tem prioridade; apagar volta ao nome da TV. Modelo só aparece
   como reserva quando não há nome nenhum.
 - Controle: nome e estado da TV, Home, Voltar, Menu, ligar e
-  desligar, setas grandes com OK no centro, volume com barra e
-  número, mudo, atalho de teclado e mídia.
+  desligar, setas grandes com OK no centro, volume com menos e mais,
+  sem número nem barra porque em som externo por ARC a TV não
+  lê o nível real do aparelho, mudo, atalho de teclado e mídia.
 - Apps: entradas HDMI em pílulas e grade de apps com ícone e nome,
   abertura direta ao tocar.
 - Teclado: campo grande para colar ou digitar, enviar para a TV,
