@@ -883,7 +883,7 @@ class MainActivity : Activity() {
         }, weightParams())
         volumeCard.addView(volumeRow)
         val second = row()
-        second.addView(button(getString(if (muted) R.string.sound_on else R.string.mute))) {
+        second.addView(button(getString(if (muted) R.string.sound_on else R.string.mute)) {
             sendButton("MUTE")
             handler.postDelayed({ refreshVolume() }, 400)
         }, weightParams())
