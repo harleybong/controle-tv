@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use controle_tv_core::i18n;
 use controle_tv_core::Session;
 use jni::objects::{JClass, JString};
 use jni::sys::{jlong, jstring};
@@ -87,19 +88,21 @@ pub extern "system" fn Java_app_controletv_RustCore_nativeCommand(
         Err(_) => {
             return return_string(
                 &env,
-                r#"{"ok":false,"error":"comando inválido vindo do Kotlin"}"#.to_string(),
+                serde_json::json!({"ok": false, "error": i18n::msg("jni_invalid_command")})
+                    .to_string(),
             )
         }
     };
     let Some(session) = session(id as u64) else {
         return return_string(
             &env,
-            r#"{"ok":false,"error":"sessão do núcleo não encontrada"}"#.to_string(),
+            serde_json::json!({"ok": false, "error": i18n::msg("jni_session_not_found")})
+                .to_string(),
         );
     };
     let saida =
         std::panic::catch_unwind(move || session.command_json(&entrada)).unwrap_or_else(|_| {
-            r#"{"ok":false,"error":"falha interna do núcleo, sessão preservada"}"#.to_string()
+            serde_json::json!({"ok": false, "error": i18n::msg("jni_internal_failure")}).to_string()
         });
     return_string(&env, saida)
 }

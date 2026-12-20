@@ -20,6 +20,7 @@ use tungstenite::Message;
 
 use crate::adapter::{Capabilities, ConnectInfo, TvAdapter, TvConfig, TvSystem};
 use crate::discovery;
+use crate::i18n;
 use crate::manifest::mensagem_registro;
 use crate::parse;
 use crate::ws::{conectar, timeout_leitura, Ws, WsError};
@@ -140,7 +141,7 @@ impl LgAdapter {
         self.disconnect();
         let config = self.config.lock().unwrap().clone();
         if config.ip.is_empty() {
-            return Err("nenhuma TV configurada".to_string());
+            return Err(i18n::msg("no_tv_configured"));
         }
 
         let url_segura = format!("wss://{}:3001/", config.ip);
@@ -149,9 +150,7 @@ impl LgAdapter {
             Err(WsError::CertificadoTrocado) => return Err(WsError::CertificadoTrocado.to_string()),
             Err(e) => {
                 if config.cert_sha256.is_some() {
-                    return Err(format!(
-                        "{e}. Com certificado fixado não caio para a porta pura."
-                    ));
+                    return Err(i18n::fmt("pinned_cert_no_plain", &[&e.to_string()]));
                 }
                 // Firmware antigo só fala WebSocket puro na 3000.
                 let url_pura = format!("ws://{}:3000/", config.ip);
@@ -178,17 +177,14 @@ impl LgAdapter {
         // Se falhar, a conexão continua, mas o erro vai no aviso em
         // vez de sumir: sem MAC o Wake-on-LAN não funciona e quem
         // usa precisa saber.
-        let (macs, warning) = match self
-            .request("ssap://com.webos.service.connectionmanager/getinfo", None)
-        {
-            Ok(p) => (parse::parse_macs(&p), None),
-            Err(e) => (
-                json!({"macWifi": null, "macWired": null}),
-                Some(format!(
-                    "conectou, mas não deu para ler os endereços de rede da TV: {e}. Ligar por Wake-on-LAN pode não funcionar."
-                )),
-            ),
-        };
+        let (macs, warning) =
+            match self.request("ssap://com.webos.service.connectionmanager/getinfo", None) {
+                Ok(p) => (parse::parse_macs(&p), None),
+                Err(e) => (
+                    json!({"macWifi": null, "macWired": null}),
+                    Some(i18n::fmt("mac_read_warning", &[&e])),
+                ),
+            };
 
         // Nome real da TV e modelo, campos comuns a todas as
         // marcas e separados: modelo nunca entra como nome. Na
@@ -254,7 +250,7 @@ impl LgAdapter {
     fn registrar(&self, ws: &mut Ws, client_key: Option<&str>) -> Result<Option<String>> {
         let pedido = mensagem_registro(client_key).to_string();
         ws.send(Message::Text(pedido.into()))
-            .map_err(|e| format!("falha ao enviar o registro: {e}"))?;
+            .map_err(|e| i18n::fmt("register_send_failed", &[&e.to_string()]))?;
         let fim = Instant::now() + Duration::from_secs(90);
         while Instant::now() < fim {
             match ler_mensagem(ws) {
@@ -275,21 +271,20 @@ impl LgAdapter {
                             return Ok(msg["payload"]["client-key"].as_str().map(str::to_string));
                         }
                         Some("error") => {
-                            return Err(format!(
-                                "pareamento recusado pela TV: {}",
-                                msg["error"].as_str().unwrap_or("sem detalhe")
-                            ));
+                            let detalhe = msg["error"]
+                                .as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| i18n::msg("no_detail"));
+                            return Err(i18n::fmt("pairing_refused", &[&detalhe]));
                         }
                         _ => {}
                     }
                 }
                 Leitura::Timeout => continue,
-                Leitura::Fechou => {
-                    return Err("a TV fechou a conexão durante o pareamento".to_string())
-                }
+                Leitura::Fechou => return Err(i18n::msg("pairing_closed")),
             }
         }
-        Err("tempo esgotado esperando o aceite do pareamento na TV".to_string())
+        Err(i18n::msg("pairing_timeout"))
     }
 
     fn spawn_reader(&self, conn: Arc<Connection>) {
@@ -330,7 +325,7 @@ impl LgAdapter {
             for tx in pendentes {
                 let _ = tx.send(json!({
                     "type": "error",
-                    "error": "a conexão com a TV caiu"
+                    "error": i18n::msg("connection_dropped")
                 }));
             }
             events.push(json!({"type": "disconnected"}));
@@ -360,14 +355,14 @@ impl LgAdapter {
             .lock()
             .unwrap()
             .clone()
-            .ok_or_else(|| "sem conexão com a TV".to_string())
+            .ok_or_else(|| i18n::msg("no_connection"))
     }
 
     fn send_json(&self, conn: &Connection, msg: &Value) -> Result<()> {
         let mut ws = conn.ws.lock().unwrap();
         ws.send(Message::Text(msg.to_string().into())).map_err(|e| {
             conn.alive.store(false, Ordering::SeqCst);
-            format!("falha ao enviar para a TV: {e}")
+            i18n::fmt("send_failed", &[&e.to_string()])
         })
     }
 
@@ -407,21 +402,21 @@ impl LgAdapter {
                 // a próxima requisição reconectar.
                 conn.pending.lock().unwrap().remove(&id);
                 conn.alive.store(false, Ordering::SeqCst);
-                return Err(format!("a TV não respondeu a {uri}"));
+                return Err(i18n::fmt("tv_no_response", &[uri]));
             }
         };
         if resposta["type"] == "error" {
             return Err(resposta["error"]
                 .as_str()
-                .unwrap_or("erro sem detalhe da TV")
-                .to_string());
+                .map(str::to_string)
+                .unwrap_or_else(|| i18n::msg("tv_error_no_detail")));
         }
         let payload = resposta["payload"].clone();
         if payload["returnValue"] == false {
             return Err(payload["errorText"]
                 .as_str()
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("a TV recusou {uri}")));
+                .unwrap_or_else(|| i18n::fmt("tv_refused", &[uri])));
         }
         Ok(payload)
     }
@@ -460,7 +455,7 @@ impl LgAdapter {
         )?;
         let caminho = payload["socketPath"]
             .as_str()
-            .ok_or("a TV não devolveu o soquete de botões")?
+            .ok_or_else(|| i18n::msg("no_pointer_socket"))?
             .to_string();
         let config = self.config.lock().unwrap().clone();
         let (ws, _cert) =
@@ -502,7 +497,7 @@ impl LgAdapter {
                     pointer.alive.store(false, Ordering::SeqCst);
                     *self.pointer.lock().unwrap() = None;
                     if tentativa == 1 {
-                        return Err(format!("falha ao enviar o botão: {e}"));
+                        return Err(i18n::fmt("button_send_failed", &[&e.to_string()]));
                     }
                 }
             }
@@ -512,7 +507,7 @@ impl LgAdapter {
 
     pub fn button(&self, nome: &str) -> Result<()> {
         if !parse::button_valido(nome) {
-            return Err(format!("botão desconhecido: {nome}"));
+            return Err(i18n::fmt("unknown_button", &[nome]));
         }
         self.send_pointer_frame(&parse::button_frame(nome))
     }
@@ -585,17 +580,17 @@ impl TvAdapter for LgAdapter {
                 Ok(json!({"sent": true}))
             }
             "request" => {
-                let uri = texto("uri").ok_or("uri ausente")?;
+                let uri = texto("uri").ok_or_else(|| i18n::fmt("missing_field", &["uri"]))?;
                 let payload = cmd.get("payload").cloned();
                 self.request(&uri, payload)
             }
             "subscribe" => {
-                let uri = texto("uri").ok_or("uri ausente")?;
+                let uri = texto("uri").ok_or_else(|| i18n::fmt("missing_field", &["uri"]))?;
                 let id = self.subscribe(&uri, cmd.get("payload").cloned())?;
                 Ok(json!({"id": id}))
             }
             "unsubscribe" => {
-                self.unsubscribe(&texto("id").ok_or("id ausente")?)?;
+                self.unsubscribe(&texto("id").ok_or_else(|| i18n::fmt("missing_field", &["id"]))?)?;
                 Ok(json!({"sent": true}))
             }
             "poll_events" => Ok(json!(self.poll_events(cmd["waitMs"].as_u64().unwrap_or(0)))),
@@ -606,7 +601,7 @@ impl TvAdapter for LgAdapter {
             }
             "launch_app" => self.request(
                 "ssap://system.launcher/launch",
-                Some(json!({"id": texto("id").ok_or("id ausente")?})),
+                Some(json!({"id": texto("id").ok_or_else(|| i18n::fmt("missing_field", &["id"]))?})),
             ),
             "list_inputs" => {
                 let payload = self.request("ssap://tv/getExternalInputList", None)?;
@@ -614,7 +609,7 @@ impl TvAdapter for LgAdapter {
             }
             "switch_input" => self.request(
                 "ssap://tv/switchInput",
-                Some(json!({"inputId": texto("id").ok_or("id ausente")?})),
+                Some(json!({"inputId": texto("id").ok_or_else(|| i18n::fmt("missing_field", &["id"]))?})),
             ),
             "get_volume" => {
                 let payload = self.request("ssap://audio/getVolume", None)?;
@@ -622,7 +617,7 @@ impl TvAdapter for LgAdapter {
             }
             "set_volume" => self.request(
                 "ssap://audio/setVolume",
-                Some(json!({"volume": cmd["volume"].as_i64().ok_or("volume ausente")?})),
+                Some(json!({"volume": cmd["volume"].as_i64().ok_or_else(|| i18n::fmt("missing_field", &["volume"]))?})),
             ),
             "volume_up" => self.request("ssap://audio/volumeUp", None),
             "volume_down" => self.request("ssap://audio/volumeDown", None),
@@ -651,7 +646,7 @@ impl TvAdapter for LgAdapter {
             "ime_insert" => self.request(
                 "ssap://com.webos.service.ime/insertText",
                 Some(json!({
-                    "text": texto("text").ok_or("text ausente")?,
+                    "text": texto("text").ok_or_else(|| i18n::fmt("missing_field", &["text"]))?,
                     "replace": cmd["replace"].as_i64().unwrap_or(0),
                 })),
             ),
@@ -660,7 +655,7 @@ impl TvAdapter for LgAdapter {
                 Some(json!({"count": cmd["count"].as_i64().unwrap_or(1)})),
             ),
             "ime_enter" => self.request("ssap://com.webos.service.ime/sendEnterKey", None),
-            _ => Err(format!("operação desconhecida para LG webOS: {op}")),
+            _ => Err(i18n::fmt("unknown_operation_lg", &[op])),
         }
     }
 }

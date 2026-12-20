@@ -5,7 +5,7 @@ nuvem, sem anúncio e sem rastreador. Interface em Kotlin e núcleo em
 Rust via NDK, reaproveitável num controle para Windows depois, com
 correções sincronizadas entre as plataformas.
 
-Versão atual: 0.1.7
+Versão atual: 0.1.8
 
 O núcleo é organizado por adaptadores de sistema de TV, um para cada
 sistema, cobrindo várias marcas de uma vez. LG webOS é o primeiro e
@@ -40,6 +40,9 @@ até alguém confirmar numa TV de verdade.
   pareamento SSAP com aviso na tela da TV, certificado da TV fixado
   por sha256 depois do primeiro pareamento e Wake-on-LAN para ligar
   a TV desligada.
+- Três idiomas, português, inglês e espanhol, seguindo o idioma
+  do sistema por padrão, com escolha manual na tela Início. Os
+  erros do núcleo Rust também saem no idioma escolhido.
 - Atualização automática pelo GitHub desde a primeira versão:
   verifica a última release, baixa o APK e abre o instalador do
   sistema.

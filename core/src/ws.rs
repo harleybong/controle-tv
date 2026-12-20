@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{client_tls_with_config, Connector, WebSocket};
 
+use crate::i18n;
+
 pub type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
 
 #[derive(Debug)]
@@ -29,10 +31,7 @@ pub enum WsError {
 impl std::fmt::Display for WsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            WsError::CertificadoTrocado => write!(
-                f,
-                "o certificado da TV mudou desde o pareamento, conexão recusada"
-            ),
+            WsError::CertificadoTrocado => write!(f, "{}", i18n::msg("cert_changed")),
             WsError::Outra(msg) => write!(f, "{msg}"),
         }
     }
@@ -82,9 +81,7 @@ impl ServerCertVerifier for Verificador {
         }
         if let Some(fixado) = &self.fixado {
             if !fixado.eq_ignore_ascii_case(&hash) {
-                return Err(rustls::Error::General(
-                    "certificado diferente do fixado no pareamento".to_string(),
-                ));
+                return Err(rustls::Error::General(i18n::msg("cert_mismatch")));
             }
         }
         Ok(ServerCertVerified::assertion())
@@ -141,21 +138,27 @@ fn config_tls(fixado: Option<&str>, observado: Arc<Mutex<Option<String>>>) -> ru
 /// Abre o WebSocket em `url` (`wss://ip:3001/...` ou `ws://ip:3000/...`).
 /// Devolve também o sha256 do certificado apresentado, quando seguro.
 pub fn conectar(url: &str, fixado: Option<&str>) -> Result<(Ws, Option<String>), WsError> {
-    let uri: tungstenite::http::Uri = url
-        .parse()
-        .map_err(|e| WsError::Outra(format!("endereço inválido {url}: {e}")))?;
+    let uri: tungstenite::http::Uri =
+        url.parse()
+            .map_err(|e: tungstenite::http::uri::InvalidUri| {
+                WsError::Outra(i18n::fmt("invalid_address", &[url, &e.to_string()]))
+            })?;
     let host = uri
         .host()
-        .ok_or_else(|| WsError::Outra(format!("endereço sem host: {url}")))?;
+        .ok_or_else(|| WsError::Outra(i18n::fmt("address_no_host", &[url])))?;
     let seguro = uri.scheme_str() == Some("wss");
     let porta = uri.port_u16().unwrap_or(if seguro { 3001 } else { 3000 });
     let endereco = format!("{host}:{porta}")
         .to_socket_addrs()
         .map_err(|e| WsError::Outra(e.to_string()))?
         .next()
-        .ok_or_else(|| WsError::Outra(format!("não resolveu {host}")))?;
-    let tcp = TcpStream::connect_timeout(&endereco, Duration::from_secs(3))
-        .map_err(|e| WsError::Outra(format!("TV não respondeu em {host}:{porta}: {e}")))?;
+        .ok_or_else(|| WsError::Outra(i18n::fmt("resolve_failed", &[host])))?;
+    let tcp = TcpStream::connect_timeout(&endereco, Duration::from_secs(3)).map_err(|e| {
+        WsError::Outra(i18n::fmt(
+            "tv_no_answer_at",
+            &[host, &porta.to_string(), &e.to_string()],
+        ))
+    })?;
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(10)));
@@ -173,7 +176,7 @@ pub fn conectar(url: &str, fixado: Option<&str>) -> Result<(Ws, Option<String>),
         let visto = observado.lock().ok().and_then(|o| o.clone());
         match (fixado, visto) {
             (Some(f), Some(v)) if !f.eq_ignore_ascii_case(&v) => WsError::CertificadoTrocado,
-            _ => WsError::Outra(format!("falha no WebSocket com a TV: {e}")),
+            _ => WsError::Outra(i18n::fmt("websocket_failed", &[&e.to_string()])),
         }
     })?;
     let hash = observado.lock().ok().and_then(|o| o.clone());

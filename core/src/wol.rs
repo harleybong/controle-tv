@@ -9,6 +9,7 @@
 
 use std::net::UdpSocket;
 
+use crate::i18n;
 use crate::Result;
 
 /// Quantas vezes o pacote de cada MAC é repetido. TV em espera
@@ -19,12 +20,12 @@ const REPETICOES: usize = 3;
 pub fn parse_mac(texto: &str) -> Result<[u8; 6]> {
     let limpo: String = texto.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     if limpo.len() != 12 {
-        return Err(format!("MAC inválido: {texto}"));
+        return Err(i18n::fmt("invalid_mac", &[texto]));
     }
     let mut mac = [0u8; 6];
     for i in 0..6 {
         mac[i] = u8::from_str_radix(&limpo[i * 2..i * 2 + 2], 16)
-            .map_err(|_| format!("MAC inválido: {texto}"))?;
+            .map_err(|_| i18n::fmt("invalid_mac", &[texto]))?;
     }
     Ok(mac)
 }
@@ -75,7 +76,7 @@ pub fn macs_validos(textos: &[&str]) -> Vec<[u8; 6]> {
 pub fn wake_multi(macs: &[&str], broadcast: Option<&str>, ip: Option<&str>) -> Result<()> {
     let validos = macs_validos(macs);
     if validos.is_empty() {
-        return Err("nenhum endereço de rede da TV guardado".to_string());
+        return Err(i18n::msg("no_network_address"));
     }
     let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
     socket.set_broadcast(true).map_err(|e| e.to_string())?;
@@ -99,7 +100,7 @@ pub fn wake_multi(macs: &[&str], broadcast: Option<&str>, ip: Option<&str>) -> R
     if enviado {
         Ok(())
     } else {
-        Err("não consegui enviar o pacote Wake-on-LAN".to_string())
+        Err(i18n::msg("wol_send_failed"))
     }
 }
 

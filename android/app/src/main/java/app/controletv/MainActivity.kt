@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -38,6 +39,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
@@ -51,6 +53,21 @@ import java.util.concurrent.Future
  * Início, que continua a um toque na barra.
  */
 class MainActivity : Activity() {
+
+    /** Idioma escolhido no Início, ou o do sistema quando nada foi
+     * escolhido. Vale para a tela inteira, diálogos e toasts. */
+    override fun attachBaseContext(newBase: Context) {
+        val choice = TvStore.languageChoice(newBase)
+        if (choice == null) {
+            super.attachBaseContext(newBase)
+            return
+        }
+        val locale = Locale(choice)
+        Locale.setDefault(locale)
+        val config = Configuration(newBase.resources.configuration)
+        config.setLocale(locale)
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
 
     private enum class Tab { HOME, CONTROL, APPS, KEYBOARD }
 
@@ -69,7 +86,7 @@ class MainActivity : Activity() {
     private var connecting = false
     private var turnedOffByUser = false
     private var foreground = false
-    private var status = "Procurando a TV"
+    private var status = ""
     private var muted = false
     private var discovered = JSONArray()
     private var searching = false
@@ -87,12 +104,13 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        status = getString(R.string.status_searching_tv)
         controller = TvController(this) { event ->
             runOnUiThread { onTvEvent(event) }
         }
         saved = TvStore.saved(this)
         if (!controller.coreAvailable) {
-            status = "Núcleo Rust indisponível neste APK"
+            status = getString(R.string.core_unavailable)
             tab = Tab.HOME
             render()
             return
@@ -105,12 +123,12 @@ class MainActivity : Activity() {
             targetTvName = tv.tvName
             targetSystem = tv.system
             targetUuid = tv.uuid
-            status = "Conectando em ${tv.displayName}"
+            status = getString(R.string.status_connecting_to, tv.displayName)
             render()
             connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
         } else {
             tab = Tab.HOME
-            status = "Nenhuma TV salva ainda"
+            status = getString(R.string.status_no_saved_tv)
             render()
             searchTvs()
         }
@@ -177,7 +195,7 @@ class MainActivity : Activity() {
         targetTvName = tv.tvName
         targetSystem = tv.system
         targetUuid = tv.uuid
-        setStatus("Reconectando em ${tv.displayName}")
+        setStatus(getString(R.string.status_reconnecting_to, tv.displayName))
         // Limpa soquete e estado velhos no núcleo antes, senão o
         // conectar devolve a conexão morta guardada. A fila de
         // comandos é uma só, então a ordem se mantém.
@@ -214,15 +232,15 @@ class MainActivity : Activity() {
     private fun onTvEvent(event: JSONObject) {
         when (event.optString("type")) {
             "pairing_prompt" -> {
-                setStatus("Aceite o pareamento na tela da TV")
-                toast("Aceite o pareamento na tela da TV")
+                setStatus(getString(R.string.pairing_prompt))
+                toast(getString(R.string.pairing_prompt))
             }
             "connected" -> {
                 connected = true
-                setStatus("Conectado")
+                setStatus(getString(R.string.status_connected))
             }
             "disconnected" -> {
-                if (connected) setStatus("Conexão com a TV caiu")
+                if (connected) setStatus(getString(R.string.status_connection_dropped))
                 connected = false
             }
             else -> {
@@ -249,7 +267,7 @@ class MainActivity : Activity() {
                     if (tab != Tab.KEYBOARD && saved != null) {
                         tab = Tab.KEYBOARD
                         render()
-                        toast("Campo de texto aberto na TV")
+                        toast(getString(R.string.toast_text_field_open))
                     }
                 }
             }
@@ -266,7 +284,7 @@ class MainActivity : Activity() {
                 val result = future.get()
                 runOnUiThread { onOk(result) }
             } catch (e: Exception) {
-                val message = e.cause?.message ?: e.message ?: "erro sem detalhe"
+                val message = e.cause?.message ?: e.message ?: getString(R.string.error_no_detail)
                 runOnUiThread { onError(message) }
             }
         }.start()
@@ -281,7 +299,7 @@ class MainActivity : Activity() {
         retry: Int = -1,
     ) {
         connecting = true
-        if (retry < 0) setStatus("Conectando em $targetName")
+        if (retry < 0) setStatus(getString(R.string.status_connecting_to, targetName))
         await(controller.connect(ip, clientKey, certSha256, system), { info ->
             connecting = false
             connected = true
@@ -314,7 +332,7 @@ class MainActivity : Activity() {
             targetTvName = tv.tvName
             TvStore.save(this, tv)
             if (!keepTab) tab = Tab.CONTROL
-            setStatus("Conectado")
+            setStatus(getString(R.string.status_connected))
             strOrNull(info, "warning")?.let { toast(it) }
             // Apps e entradas carregam só ao abrir a aba Apps.
             // Zerar aqui evita mostrar lista de outra TV ou velha.
@@ -327,7 +345,7 @@ class MainActivity : Activity() {
             connecting = false
             connected = false
             if (retry in 0..1 && foreground && !turnedOffByUser) {
-                setStatus("Reconectando em $targetName")
+                setStatus(getString(R.string.status_reconnecting_to, targetName))
                 render()
                 handler.postDelayed({
                     if (foreground && !connected) reconnectSaved(retry + 1)
@@ -364,11 +382,16 @@ class MainActivity : Activity() {
     // o estado vira desconectado em vez de fingir que está tudo bem.
     private fun onRequestError(message: String) {
         toast(message)
-        if (message.contains("caiu") || message.contains("não respondeu") ||
-            message.contains("sem conexão") || message.contains("falha ao enviar")
-        ) {
+        // Queda de conexão nos três idiomas do núcleo, para o
+        // estado virar desconectado em qualquer idioma escolhido.
+        val dropped = listOf(
+            "caiu", "não respondeu", "sem conexão", "falha ao enviar",
+            "dropped", "did not respond", "no connection", "failed to send",
+            "se cayó", "no respondió", "sin conexión", "error al enviar",
+        ).any { message.contains(it) }
+        if (dropped) {
             connected = false
-            setStatus("Desconectado")
+            setStatus(getString(R.string.status_disconnected))
             render()
         }
     }
@@ -387,7 +410,7 @@ class MainActivity : Activity() {
     private fun searchTvs() {
         if (searching) return
         searching = true
-        setStatus("Buscando TVs na rede")
+        setStatus(getString(R.string.status_searching_network))
         if (tab == Tab.HOME) render()
         await(controller.discover(), { result ->
             searching = false
@@ -409,8 +432,8 @@ class MainActivity : Activity() {
                 }
             }
             setStatus(
-                if (result.length() == 0) "Nenhuma TV encontrada na rede"
-                else "Toque numa TV para parear"
+                if (result.length() == 0) getString(R.string.status_no_tv_found_network)
+                else getString(R.string.status_tap_tv_pair)
             )
             if (tab == Tab.HOME) render()
         }, { message ->
@@ -428,26 +451,28 @@ class MainActivity : Activity() {
      * prioridade sobre o nome que a TV devolve; apagar o campo
      * volta a mostrar o nome da TV. Vale para qualquer marca. */
     private fun renameDialog(tv: SavedTv) {
-        val field = editText("Nome da TV", tv.customName ?: "", singleLine = true)
+        val field = editText(getString(R.string.rename_tv_hint), tv.customName ?: "", singleLine = true)
         AlertDialog.Builder(this)
-            .setTitle("Renomear TV")
+            .setTitle(R.string.rename_tv_title)
             .setMessage(
-                "Nome na TV: " + (tv.tvName
-                    ?: tv.tvModel?.let { "modelo $it" }
-                    ?: "não informado") +
-                    ". Deixe vazio para usar o nome da TV."
+                getString(
+                    R.string.rename_tv_message,
+                    tv.tvName
+                        ?: tv.tvModel?.let { getString(R.string.rename_model, it) }
+                        ?: getString(R.string.rename_not_informed)
+                )
             )
             .setView(field)
-            .setPositiveButton("Salvar") { _, _ ->
+            .setPositiveButton(R.string.save) { _, _ ->
                 val chosen = field.text.toString().trim()
                 val updated = tv.copy(customName = chosen.ifEmpty { null })
                 saved = updated
                 TvStore.save(this, updated)
                 targetName = updated.displayName
                 render()
-                toast("Nome atualizado")
+                toast(getString(R.string.toast_name_updated))
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -457,17 +482,17 @@ class MainActivity : Activity() {
             await(controller.simple("turn_off"), {
                 connected = false
                 turnedOffByUser = true
-                setStatus("TV desligada")
+                setStatus(getString(R.string.status_tv_off))
                 render()
             })
             return
         }
         val macs = tv?.macs.orEmpty()
         if (tv == null || macs.isEmpty()) {
-            toast("Pareie com a TV ligada primeiro, para aprender o endereço dela")
+            toast(getString(R.string.toast_pair_tv_on_first))
             return
         }
-        setStatus("Ligando a TV")
+        setStatus(getString(R.string.status_turning_on))
         await(controller.wake(macs, tv.ip), {
             handler.postDelayed({
                 targetName = tv.displayName
@@ -495,16 +520,16 @@ class MainActivity : Activity() {
     }
 
     private fun checkUpdateManual() {
-        toast("Verificando atualização")
+        toast(getString(R.string.toast_checking_update))
         Thread {
             val release = UpdateChecker.latest()
             runOnUiThread {
                 when {
                     release == null ->
-                        toast("Não consegui verificar agora")
+                        toast(getString(R.string.toast_update_check_failed))
                     UpdateChecker.isNewer(BuildConfig.VERSION_NAME, release.version) ->
                         offerUpdate(release)
-                    else -> toast("Você já está na versão mais recente")
+                    else -> toast(getString(R.string.toast_latest_version))
                 }
             }
         }.start()
@@ -512,25 +537,25 @@ class MainActivity : Activity() {
 
     private fun offerUpdate(release: UpdateChecker.Release) {
         AlertDialog.Builder(this)
-            .setTitle("Atualização ${release.version} disponível")
+            .setTitle(getString(R.string.update_available_title, release.version))
             .setMessage(
                 release.notes?.take(600)
-                    ?: "Baixar e abrir o instalador do sistema?"
+                    ?: getString(R.string.update_download_prompt)
             )
-            .setPositiveButton("Baixar") { _, _ ->
-                toast("Baixando atualização")
+            .setPositiveButton(R.string.download) { _, _ ->
+                toast(getString(R.string.toast_downloading_update))
                 Thread {
                     val file = UpdateChecker.downloadApk(this, release)
                     runOnUiThread {
                         if (file == null) {
-                            toast("Download da atualização falhou")
+                            toast(getString(R.string.toast_update_download_failed))
                         } else {
                             ApkInstaller.installApk(this, file)
                         }
                     }
                 }.start()
             }
-            .setNegativeButton("Depois", null)
+            .setNegativeButton(R.string.later, null)
             .show()
     }
 
@@ -570,10 +595,10 @@ class MainActivity : Activity() {
             setPadding(dp(7), dp(7), dp(7), dp(7))
             elevation = dp(12).toFloat()
         }
-        bar.addView(barButton("⌂", "Início", Tab.HOME), weightParams(margin = 2))
-        bar.addView(barButton("✥", "Controle", Tab.CONTROL), weightParams(margin = 2))
-        bar.addView(barButton("▦", "Apps", Tab.APPS), weightParams(margin = 2))
-        bar.addView(barButton("⌨", "Teclado", Tab.KEYBOARD), weightParams(margin = 2))
+        bar.addView(barButton("⌂", getString(R.string.tab_home), Tab.HOME), weightParams(margin = 2))
+        bar.addView(barButton("✥", getString(R.string.tab_control), Tab.CONTROL), weightParams(margin = 2))
+        bar.addView(barButton("▦", getString(R.string.tab_apps), Tab.APPS), weightParams(margin = 2))
+        bar.addView(barButton("⌨", getString(R.string.tab_keyboard), Tab.KEYBOARD), weightParams(margin = 2))
         return bar
     }
 
@@ -593,7 +618,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 if (target != Tab.HOME && saved == null) {
-                    toast("Pareie uma TV primeiro")
+                    toast(getString(R.string.toast_pair_tv_first))
                     tab = Tab.HOME
                 } else {
                     tab = target
@@ -644,9 +669,9 @@ class MainActivity : Activity() {
 
     private fun greeting(): String =
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-            in 5..11 -> "Bom dia"
-            in 12..17 -> "Boa tarde"
-            else -> "Boa noite"
+            in 5..11 -> getString(R.string.greeting_morning)
+            in 12..17 -> getString(R.string.greeting_afternoon)
+            else -> getString(R.string.greeting_evening)
         }
 
     private fun homeTab(): View {
@@ -654,23 +679,26 @@ class MainActivity : Activity() {
         column.addView(header())
         column.addView(
             hero(
-                "Suas TVs", greeting(),
-                "Só rede local. Sem conta, sem nuvem."
+                getString(R.string.home_kicker), greeting(),
+                getString(R.string.home_subtitle)
             )
         )
 
         saved?.let { tv ->
             val card = card()
-            card.addView(sectionTitle("TV salva"))
+            card.addView(sectionTitle(getString(R.string.saved_tv_section)))
             card.addView(title(tv.displayName, 20f))
             card.addView(
                 subtitle(
-                    "${systemLabel(tv.system)} · pareada · " +
-                        if (connected) "ligada" else "desconectada"
+                    getString(
+                        if (connected) R.string.saved_tv_state_on
+                        else R.string.saved_tv_state_off,
+                        systemLabel(tv.system)
+                    )
                 )
             )
             val row = row()
-            row.addView(button("Abrir controle", primary = true) {
+            row.addView(button(getString(R.string.open_control), primary = true) {
                 tab = Tab.CONTROL
                 targetName = tv.displayName
                 targetTvName = tv.tvName
@@ -681,18 +709,18 @@ class MainActivity : Activity() {
                     connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
                 }
             }, weightParams())
-            row.addView(button(if (connected) "Desligar" else "Ligar") {
+            row.addView(button(getString(if (connected) R.string.turn_off else R.string.turn_on)) {
                 powerToggle()
             }, weightParams())
             card.addView(row)
-            card.addView(button("Renomear") { renameDialog(tv) })
+            card.addView(button(getString(R.string.rename)) { renameDialog(tv) })
             column.addView(card)
         }
 
         val found = card()
-        found.addView(sectionTitle("Encontradas agora"))
+        found.addView(sectionTitle(getString(R.string.found_now_section)))
         found.addView(
-            button(if (searching) "Buscando" else "Buscar TVs", primary = true) {
+            button(getString(if (searching) R.string.searching else R.string.search_tvs), primary = true) {
                 searchTvs()
             }
         )
@@ -707,9 +735,9 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
             }
             names.addView(title(name, 16f))
-            names.addView(subtitle("${systemLabel(system)} · ainda não pareada"))
+            names.addView(subtitle(getString(R.string.not_paired_yet, systemLabel(system))))
             line.addView(names, LinearLayout.LayoutParams(0, wrap(), 1f))
-            line.addView(button("Parear", primary = true) {
+            line.addView(button(getString(R.string.pair), primary = true) {
                 targetName = name
                 targetTvName = realName
                 targetSystem = system
@@ -721,21 +749,21 @@ class MainActivity : Activity() {
         }
         if (!searching && discovered.length() == 0) {
             found.addView(
-                subtitle("Nenhuma TV encontrada ainda. Confira se ela está ligada e na mesma rede.")
+                subtitle(getString(R.string.no_tv_found_hint))
             )
         }
         column.addView(found)
 
         val add = card()
-        add.addView(sectionTitle("Adicionar pelo IP"))
-        val ipField = editText("Exemplo: 192.168.0.10", ipText, singleLine = true)
+        add.addView(sectionTitle(getString(R.string.add_by_ip_section)))
+        val ipField = editText(getString(R.string.ip_example), ipText, singleLine = true)
         ipField.inputType = InputType.TYPE_CLASS_PHONE
         ipField.addTextChangedListener(simpleWatcher { ipText = it })
         add.addView(ipField)
-        add.addView(button("Parear pelo IP") {
+        add.addView(button(getString(R.string.pair_by_ip)) {
             val ip = ipText.trim()
             if (ip.isEmpty()) {
-                toast("Digite o IP da TV")
+                toast(getString(R.string.toast_enter_tv_ip))
             } else {
                 targetName = "LG TV"
                 targetTvName = null
@@ -747,11 +775,33 @@ class MainActivity : Activity() {
         })
         column.addView(add)
 
+        val language = card()
+        language.addView(sectionTitle(getString(R.string.language_section)))
+        val languageRow = row()
+        val choice = TvStore.languageChoice(this)
+        fun languageButton(labelRes: Int, value: String?) {
+            languageRow.addView(
+                button(getString(labelRes), primary = choice == value) {
+                    if (choice != value) {
+                        TvStore.saveLanguage(this, value)
+                        recreate()
+                    }
+                },
+                weightParams()
+            )
+        }
+        languageButton(R.string.language_system, null)
+        languageButton(R.string.language_portuguese, "pt")
+        languageButton(R.string.language_english, "en")
+        languageButton(R.string.language_spanish, "es")
+        language.addView(languageRow)
+        column.addView(language)
+
         val footer = row()
-        footer.addView(button("Verificar atualização") {
+        footer.addView(button(getString(R.string.check_update)) {
             checkUpdateManual()
         }, weightParams())
-        footer.addView(button("Apoie o projeto") {
+        footer.addView(button(getString(R.string.support_project)) {
             // Ko-fi só abre o navegador ao tocar, sem rastreador.
             startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse("https://ko-fi.com/harleynascimento"))
@@ -759,7 +809,7 @@ class MainActivity : Activity() {
         }, weightParams())
         column.addView(footer)
         column.addView(
-            subtitle("Versão ${BuildConfig.VERSION_NAME} · só rede local, sem conta e sem anúncio")
+            subtitle(getString(R.string.footer_version, BuildConfig.VERSION_NAME))
         )
         return scroll(column)
     }
@@ -767,19 +817,22 @@ class MainActivity : Activity() {
     private fun tvHero(kicker: String): View =
         hero(
             kicker, saved?.displayName ?: targetName,
-            systemLabel(saved?.system ?: targetSystem) +
-                if (connected) " · conectada" else " · desconectada"
+            getString(
+                if (connected) R.string.tv_state_connected
+                else R.string.tv_state_disconnected,
+                systemLabel(saved?.system ?: targetSystem)
+            )
         )
 
     private fun controlTab(): View {
         val column = column()
         column.addView(header())
-        column.addView(tvHero("Controle"))
+        column.addView(tvHero(getString(R.string.control_kicker)))
         val top = row()
-        top.addView(button("Home") { sendButton("HOME") }, weightParams())
-        top.addView(button("Voltar") { sendButton("BACK") }, weightParams())
-        top.addView(button("Menu") { sendButton("MENU") }, weightParams())
-        top.addView(button(if (connected) "Desligar" else "Ligar") {
+        top.addView(button(getString(R.string.home_button)) { sendButton("HOME") }, weightParams())
+        top.addView(button(getString(R.string.back_button)) { sendButton("BACK") }, weightParams())
+        top.addView(button(getString(R.string.menu_button)) { sendButton("MENU") }, weightParams())
+        top.addView(button(getString(if (connected) R.string.turn_off else R.string.turn_on)) {
             powerToggle()
         }, weightParams())
         column.addView(top)
@@ -813,7 +866,7 @@ class MainActivity : Activity() {
         column.addView(padCard)
 
         val volumeCard = card()
-        volumeCard.addView(sectionTitle("Volume"))
+        volumeCard.addView(sectionTitle(getString(R.string.volume_section)))
         val volumeRow = row()
         // Sem número e sem barra: com som externo por ARC a TV só
         // conta os toques e não lê o nível real do aparelho, como
@@ -830,11 +883,11 @@ class MainActivity : Activity() {
         }, weightParams())
         volumeCard.addView(volumeRow)
         val second = row()
-        second.addView(button(if (muted) "Som ligado" else "Mudo") {
+        second.addView(button(getString(if (muted) R.string.sound_on else R.string.mute))) {
             sendButton("MUTE")
             handler.postDelayed({ refreshVolume() }, 400)
         }, weightParams())
-        second.addView(button("Teclado", primary = true) {
+        second.addView(button(getString(R.string.keyboard_button), primary = true) {
             tab = Tab.KEYBOARD
             render()
         }, weightParams())
@@ -842,7 +895,7 @@ class MainActivity : Activity() {
         column.addView(volumeCard)
 
         val mediaCard = card()
-        mediaCard.addView(sectionTitle("Mídia"))
+        mediaCard.addView(sectionTitle(getString(R.string.media_section)))
         val media = row()
         media.addView(button("|◀◀") { sendButton("REWIND") }, weightParams())
         media.addView(button("▶") { sendButton("PLAY") }, weightParams())
@@ -857,15 +910,15 @@ class MainActivity : Activity() {
     private fun appsTab(): View {
         val column = column()
         column.addView(header())
-        column.addView(tvHero("Entradas e apps"))
+        column.addView(tvHero(getString(R.string.inputs_apps_kicker)))
 
         val inputsCard = card()
-        inputsCard.addView(sectionTitle("Entradas"))
+        inputsCard.addView(sectionTitle(getString(R.string.inputs_section)))
         val entradas = inputs
         if (entradas == null) {
-            inputsCard.addView(subtitle("Carregando entradas"))
+            inputsCard.addView(subtitle(getString(R.string.loading_inputs)))
         } else if (entradas.length() == 0) {
-            inputsCard.addView(subtitle("A TV não devolveu entradas. Toque em Atualizar."))
+            inputsCard.addView(subtitle(getString(R.string.no_inputs_returned)))
         } else {
             // Linhas horizontais na mão, 3 por linha. GridLayout
             // programático deixou as células invisíveis na TV real
@@ -887,7 +940,7 @@ class MainActivity : Activity() {
                     val label = input.optString("label", id)
                     linha.addView(pillButton(label) {
                         await(controller.withField("switch_input", "id", id), {
-                            toast("Entrada $label")
+                            toast(getString(R.string.toast_input, label))
                         })
                     }, weightParams())
                 }
@@ -902,15 +955,15 @@ class MainActivity : Activity() {
 
         val appsCard = card()
         val header = row()
-        header.addView(sectionTitle("Apps da TV"), weightParams())
-        header.addView(button("Atualizar") { refreshAppsAndInputs() }, wrapParams())
+        header.addView(sectionTitle(getString(R.string.tv_apps_section)), weightParams())
+        header.addView(button(getString(R.string.refresh)) { refreshAppsAndInputs() }, wrapParams())
         appsCard.addView(header)
 
         val lista = apps
         if (lista == null) {
-            appsCard.addView(subtitle("Carregando apps"))
+            appsCard.addView(subtitle(getString(R.string.loading_apps)))
         } else if (lista.length() == 0) {
-            appsCard.addView(subtitle("A TV não devolveu apps. Toque em Atualizar."))
+            appsCard.addView(subtitle(getString(R.string.no_apps_returned)))
         } else {
             // Linhas horizontais na mão, 4 por linha, mesmo motivo
             // das entradas: nada de GridLayout programático aqui.
@@ -939,7 +992,7 @@ class MainActivity : Activity() {
                     setOnClickListener {
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         await(controller.withField("launch_app", "id", id), {
-                            toast("Abrindo $title")
+                            toast(getString(R.string.toast_opening_app, title))
                         })
                     }
                 }
@@ -978,63 +1031,60 @@ class MainActivity : Activity() {
         column.addView(header())
         column.addView(
             hero(
-                "Teclado", "Escrever na TV",
-                "Cole o texto aqui e ele entra no campo aberto."
+                getString(R.string.keyboard_kicker),
+                getString(R.string.keyboard_title),
+                getString(R.string.keyboard_subtitle)
             )
         )
         val card = card()
-        val field = editText("Cole ou digite aqui...", keyboardText, singleLine = false)
+        val field = editText(getString(R.string.keyboard_hint), keyboardText, singleLine = false)
         field.minLines = 6
         field.gravity = Gravity.TOP
         field.addTextChangedListener(simpleWatcher { keyboardText = it })
         card.addView(field)
-        card.addView(button("Colar da área de transferência") {
+        card.addView(button(getString(R.string.paste_clipboard)) {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
                 as ClipboardManager
             val text = clipboard.primaryClip
                 ?.takeIf { it.itemCount > 0 }
                 ?.getItemAt(0)?.coerceToText(this)?.toString()
             if (text.isNullOrEmpty()) {
-                toast("Nada copiado para colar")
+                toast(getString(R.string.toast_nothing_to_paste))
             } else {
                 keyboardText = text
                 field.setText(text)
                 field.setSelection(text.length)
             }
         })
-        card.addView(button("Enviar para a TV", primary = true) {
+        card.addView(button(getString(R.string.send_to_tv), primary = true) {
             val text = keyboardText
             if (text.isEmpty()) {
-                toast("Digite ou cole um texto primeiro")
+                toast(getString(R.string.toast_type_or_paste_first))
             } else {
                 await(controller.withField("ime_insert", "text", text), {
-                    toast("Texto enviado para a TV")
+                    toast(getString(R.string.toast_text_sent))
                 })
             }
         })
         val row = row()
-        row.addView(button("Apagar na TV") {
+        row.addView(button(getString(R.string.delete_on_tv)) {
             val count = keyboardText.length.coerceAtLeast(1)
             await(controller.withField("ime_delete", "count", count), {
-                toast("Apagado na TV")
+                toast(getString(R.string.toast_deleted_on_tv))
             })
         }, weightParams())
-        row.addView(button("Enter", primary = true) {
+        row.addView(button(getString(R.string.enter_button), primary = true) {
             await(controller.simple("ime_enter"), {
-                toast("Enter enviado")
+                toast(getString(R.string.toast_enter_sent))
             })
         }, weightParams())
         card.addView(row)
         column.addView(card)
 
         val how = card()
-        how.addView(sectionTitle("Como funciona"))
+        how.addView(sectionTitle(getString(R.string.how_it_works_section)))
         how.addView(
-            subtitle(
-                "Quando um campo de texto abre na TV, esta tela abre " +
-                    "sozinha. Na LG o texto entra de uma vez; nas outras " +
-                    "marcas, do jeito que cada TV permite."
-            )
+            subtitle(getString(R.string.how_it_works_text))
         )
         column.addView(how)
         return scroll(column)

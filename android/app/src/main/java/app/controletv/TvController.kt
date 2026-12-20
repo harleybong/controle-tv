@@ -34,27 +34,40 @@ class TvController(
     fun command(cmd: JSONObject): Future<JSONObject> =
         executor.submit<JSONObject> { commandBlocking(cmd) }
 
+    /** Idioma efetivo da tela, para os erros do núcleo Rust
+     * saírem no mesmo idioma. Sistema fora dos três cai em inglês,
+     * igual aos recursos de texto. */
+    private fun languageCode(): String {
+        val language = ctx.resources.configuration.locales.get(0)?.language
+        return if (language == "pt" || language == "es") language else "en"
+    }
+
+    private fun withLanguage(cmd: JSONObject): JSONObject =
+        cmd.put("lang", languageCode())
+
     fun commandBlocking(cmd: JSONObject): JSONObject {
-        check(coreAvailable) { "núcleo Rust indisponível neste APK" }
-        val raw = RustCore.nativeCommand(sessionId, cmd.toString())
-            ?: throw IllegalStateException("o núcleo não respondeu")
+        check(coreAvailable) { ctx.getString(R.string.core_unavailable) }
+        val raw = RustCore.nativeCommand(sessionId, withLanguage(cmd).toString())
+            ?: throw IllegalStateException(ctx.getString(R.string.core_no_response))
         val out = JSONObject(raw)
         if (!out.optBoolean("ok")) {
             throw IllegalStateException(
-                out.optString("error").ifBlank { "erro sem detalhe do núcleo" }
+                out.optString("error")
+                    .ifBlank { ctx.getString(R.string.core_error_no_detail) }
             )
         }
         return out.optJSONObject("result") ?: JSONObject()
     }
 
     private fun commandArrayBlocking(cmd: JSONObject): JSONArray {
-        check(coreAvailable) { "núcleo Rust indisponível neste APK" }
-        val raw = RustCore.nativeCommand(sessionId, cmd.toString())
-            ?: throw IllegalStateException("o núcleo não respondeu")
+        check(coreAvailable) { ctx.getString(R.string.core_unavailable) }
+        val raw = RustCore.nativeCommand(sessionId, withLanguage(cmd).toString())
+            ?: throw IllegalStateException(ctx.getString(R.string.core_no_response))
         val out = JSONObject(raw)
         if (!out.optBoolean("ok")) {
             throw IllegalStateException(
-                out.optString("error").ifBlank { "erro sem detalhe do núcleo" }
+                out.optString("error")
+                    .ifBlank { ctx.getString(R.string.core_error_no_detail) }
             )
         }
         return out.optJSONArray("result") ?: JSONArray()
@@ -163,8 +176,10 @@ class TvController(
                 try {
                     val raw = RustCore.nativeCommand(
                         sessionId,
-                        JSONObject().put("op", "poll_events")
-                            .put("waitMs", 5000).toString()
+                        withLanguage(
+                            JSONObject().put("op", "poll_events")
+                                .put("waitMs", 5000)
+                        ).toString()
                     ) ?: continue
                     val out = JSONObject(raw)
                     val events = out.optJSONArray("result") ?: continue

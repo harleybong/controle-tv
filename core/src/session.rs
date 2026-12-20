@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use crate::adapter::{ConnectInfo, TvAdapter, TvConfig, TvSystem};
 use crate::adapters;
 use crate::discovery;
+use crate::i18n;
 use crate::wol;
 use crate::Result;
 
@@ -81,8 +82,13 @@ impl Session {
     }
 
     fn command_inner(&self, entrada: &str) -> Result<Value> {
-        let cmd: Value =
-            serde_json::from_str(entrada).map_err(|e| format!("comando inválido: {e}"))?;
+        let cmd: Value = serde_json::from_str(entrada)
+            .map_err(|e| i18n::fmt("invalid_command", &[&e.to_string()]))?;
+        // Idioma escolhido na interface, em cada comando: os erros
+        // do núcleo saem nesse idioma sem mudar o resto da ponte.
+        if let Some(lang) = cmd["lang"].as_str() {
+            i18n::set_language(lang);
+        }
         let op = cmd["op"].as_str().unwrap_or("");
         let texto = |chave: &str| cmd[chave].as_str().map(str::to_string);
         match op {
@@ -107,7 +113,7 @@ impl Session {
                     macs.push(mac);
                 }
                 if macs.is_empty() {
-                    return Err("mac ausente".to_string());
+                    return Err(i18n::fmt("missing_field", &["mac"]));
                 }
                 let refs: Vec<&str> = macs.iter().map(String::as_str).collect();
                 wol::wake_multi(&refs, texto("broadcast").as_deref(), texto("ip").as_deref())?;
@@ -116,13 +122,14 @@ impl Session {
             "connect" => {
                 let config = TvConfig {
                     system: TvSystem::from_saved(texto("system").as_deref())?,
-                    ip: texto("ip").ok_or("ip ausente")?,
+                    ip: texto("ip").ok_or_else(|| i18n::fmt("missing_field", &["ip"]))?,
                     client_key: texto("clientKey"),
                     cert_sha256: texto("certSha256"),
                 };
                 let info = self.connect(config)?;
                 Ok(serde_json::to_value(info).unwrap_or(json!({})))
             }
+            "set_language" => Ok(json!({"lang": i18n::current().code()})),
             "disconnect" => {
                 self.disconnect();
                 Ok(json!({"disconnected": true}))
@@ -138,7 +145,7 @@ impl Session {
                 }))
             }
             "button" => {
-                let nome = texto("name").ok_or("name ausente")?;
+                let nome = texto("name").ok_or_else(|| i18n::fmt("missing_field", &["name"]))?;
                 self.adapter().button(&nome)?;
                 Ok(json!({"sent": true}))
             }
@@ -250,6 +257,34 @@ mod tests {
         assert_eq!(botoes.lock().unwrap().as_slice(), ["UP"]);
         drop(session);
         let _ = fio.join();
+    }
+
+    #[test]
+    fn erro_sai_no_idioma_do_comando() {
+        let session = Session::new();
+        let saida: Value =
+            serde_json::from_str(&session.command_json(r#"{"op":"nada","lang":"en"}"#)).unwrap();
+        assert_eq!(saida["ok"], false);
+        assert!(
+            saida["error"]
+                .as_str()
+                .unwrap()
+                .contains("unknown operation"),
+            "{}",
+            saida["error"]
+        );
+        let saida: Value =
+            serde_json::from_str(&session.command_json(r#"{"op":"nada","lang":"es"}"#)).unwrap();
+        assert!(
+            saida["error"]
+                .as_str()
+                .unwrap()
+                .contains("operación desconocida"),
+            "{}",
+            saida["error"]
+        );
+        // Volta ao português para não vazar idioma para outro teste.
+        session.command_json(r#"{"op":"set_language","lang":"pt"}"#);
     }
 
     #[test]

@@ -84,6 +84,16 @@ object TvStore {
             .apply()
     }
 
+    /** Idioma escolhido na mão, "pt", "en" ou "es". Nulo segue o
+     * idioma do sistema, que é o padrão. */
+    fun languageChoice(ctx: Context): String? =
+        prefs(ctx).getString("language", null)
+            ?.takeIf { it == "pt" || it == "en" || it == "es" }
+
+    fun saveLanguage(ctx: Context, choice: String?) {
+        prefs(ctx).edit().putString("language", choice).apply()
+    }
+
     fun clear(ctx: Context) {
         prefs(ctx).edit().clear().apply()
     }

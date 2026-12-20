@@ -14,6 +14,7 @@
 pub mod adapter;
 pub mod adapters;
 pub mod discovery;
+pub mod i18n;
 pub mod manifest;
 pub mod parse;
 pub mod session;

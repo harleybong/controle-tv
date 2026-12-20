@@ -15,6 +15,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::i18n;
 use crate::Result;
 
 /// Sistema de TV suportado por um adaptador.
@@ -45,7 +46,7 @@ impl TvSystem {
     pub fn from_saved(id: Option<&str>) -> Result<TvSystem> {
         match id {
             None | Some("") | Some("lg-webos") => Ok(TvSystem::LgWebOs),
-            Some(outro) => Err(format!("sistema de TV desconhecido: {outro}")),
+            Some(outro) => Err(i18n::fmt("unknown_tv_system", &[outro])),
         }
     }
 }
