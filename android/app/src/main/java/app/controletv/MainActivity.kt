@@ -44,7 +44,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 /**
- * Telas do TVRemoteFree, na interface aprovada inspirada no
+ * Telas do Remo, na interface aprovada inspirada no
  * Nightjar: fundo escuro azulado com brilho nos cantos, cartões de
  * vidro, destaque em degradê verde-água para azul e navegação em
  * barra flutuante igual à do Recomp, pílula solta das bordas com
@@ -165,14 +165,16 @@ class MainActivity : Activity() {
     }
 
     /** Confere se a conexão que a tela acha viva ainda vive no
-     * núcleo e na TV. Morta de qualquer lado, reconecta. */
+     * núcleo e na TV, com ping de 1 segundo no núcleo. Morta de
+     * qualquer lado, reconecta na hora, sem a espera de 10
+     * segundos que fazia o reabrir demorar. */
     private fun verifyConnection() {
         await(controller.simple("status"), { result ->
             if (!result.optBoolean("connected", false)) {
                 connected = false
                 reconnectSaved()
             } else {
-                await(controller.simple("get_volume"), { volumeResult ->
+                await(controller.simple("ping"), { volumeResult ->
                     setMuted(volumeResult.optBoolean("muted", false))
                 }, {
                     connected = false
@@ -239,9 +241,22 @@ class MainActivity : Activity() {
                 connected = true
                 setStatus(getString(R.string.status_connected))
             }
+            "tv_name" -> {
+                // Nome real atualizado em segundo plano depois da
+                // reconexão rápida. Grava sem tocar no renomear.
+                val nome = strOrNull(event, "tv_name")
+                val atual = saved
+                if (nome != null && atual != null && nome != atual.tvName) {
+                    saved = atual.copy(tvName = nome)
+                    TvStore.save(this, saved!!)
+                    targetName = saved!!.displayName
+                    render()
+                }
+            }
             "disconnected" -> {
                 if (connected) setStatus(getString(R.string.status_connection_dropped))
                 connected = false
+                render()
             }
             else -> {
                 val payload = event.optJSONObject("payload") ?: return
@@ -300,7 +315,8 @@ class MainActivity : Activity() {
     ) {
         connecting = true
         if (retry < 0) setStatus(getString(R.string.status_connecting_to, targetName))
-        await(controller.connect(ip, clientKey, certSha256, system), { info ->
+        val known = saved?.takeIf { it.ip == ip }
+        await(controller.connect(ip, clientKey, certSha256, system, known), { info ->
             connecting = false
             connected = true
             turnedOffByUser = false
@@ -349,7 +365,7 @@ class MainActivity : Activity() {
                 render()
                 handler.postDelayed({
                     if (foreground && !connected) reconnectSaved(retry + 1)
-                }, 2000)
+                }, 500)
             } else {
                 setStatus(message)
                 render()
@@ -561,16 +577,56 @@ class MainActivity : Activity() {
 
     // ---------- desenho ----------
 
+    /** Tablet a partir de 600dp: trilho lateral e grade larga,
+     * mesma identidade visual do celular. */
+    private fun isTablet(): Boolean =
+        resources.configuration.smallestScreenWidthDp >= 600
+
+    /** Barra inteligente: só o que faz sentido no estado atual.
+     * Sem TV salva, só buscar e ajustes no Início. TV salva e
+     * desconectada, Início e Controle para religar. Conectada ou
+     * conectando, as quatro telas. */
+    private fun visibleTabs(): List<Tab> = when {
+        saved == null -> listOf(Tab.HOME)
+        connected || connecting ->
+            listOf(Tab.HOME, Tab.CONTROL, Tab.APPS, Tab.KEYBOARD)
+        else -> listOf(Tab.HOME, Tab.CONTROL)
+    }
+
     private fun render() {
         statusLabel = null
-        val root = FrameLayout(this).apply {
-            background = appBackground()
-        }
+        if (tab !in visibleTabs()) tab = Tab.HOME
         val content = when (tab) {
             Tab.HOME -> homeTab()
             Tab.CONTROL -> controlTab()
             Tab.APPS -> appsTab()
             Tab.KEYBOARD -> keyboardTab()
+        }
+        // Transição suave de aba, sem atrasar a navegação.
+        content.alpha = 0f
+        content.translationX = dp(14).toFloat()
+        content.animate().alpha(1f).translationX(0f).setDuration(180).start()
+        if (isTablet()) {
+            val root = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = appBackground()
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+            root.addView(
+                floatingBar(),
+                LinearLayout.LayoutParams(dp(104), match())
+            )
+            root.addView(
+                content,
+                LinearLayout.LayoutParams(0, match(), 1f).apply {
+                    setMargins(dp(12), 0, 0, 0)
+                }
+            )
+            setContentView(root)
+            return
+        }
+        val root = FrameLayout(this).apply {
+            background = appBackground()
         }
         root.addView(
             content,
@@ -589,16 +645,39 @@ class MainActivity : Activity() {
     }
 
     private fun floatingBar(): View {
+        val tablet = isTablet()
         val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation =
+                if (tablet) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             background = glass(radius = 999, fill = BAR_FILL)
             setPadding(dp(7), dp(7), dp(7), dp(7))
             elevation = dp(12).toFloat()
         }
-        bar.addView(barButton("⌂", getString(R.string.tab_home), Tab.HOME), weightParams(margin = 2))
-        bar.addView(barButton("✥", getString(R.string.tab_control), Tab.CONTROL), weightParams(margin = 2))
-        bar.addView(barButton("▦", getString(R.string.tab_apps), Tab.APPS), weightParams(margin = 2))
-        bar.addView(barButton("⌨", getString(R.string.tab_keyboard), Tab.KEYBOARD), weightParams(margin = 2))
+        val itens = listOf(
+            Triple("⌂", getString(R.string.tab_home), Tab.HOME),
+            Triple("✥", getString(R.string.tab_control), Tab.CONTROL),
+            Triple("▦", getString(R.string.tab_apps), Tab.APPS),
+            Triple("⌨", getString(R.string.tab_keyboard), Tab.KEYBOARD),
+        ).filter { it.third in visibleTabs() }
+        itens.forEachIndexed { indice, (icon, label, target) ->
+            val botao = barButton(icon, label, target)
+            // Entrada suave de item novo da barra ao mudar de
+            // contexto, nunca aparecendo de forma brusca.
+            botao.alpha = 0f
+            botao.translationY = dp(10).toFloat()
+            botao.animate().alpha(1f).translationY(0f)
+                .setStartDelay(indice * 35L).setDuration(200).start()
+            bar.addView(
+                botao,
+                if (tablet) {
+                    LinearLayout.LayoutParams(match(), wrap()).apply {
+                        setMargins(0, dp(2), 0, dp(2))
+                    }
+                } else {
+                    weightParams(margin = 2)
+                }
+            )
+        }
         return bar
     }
 
@@ -634,9 +713,9 @@ class MainActivity : Activity() {
     private fun header(): View {
         val row = row()
         val logo = TextView(this).apply {
-            val text = SpannableString("TVRemoteFree")
+            val text = SpannableString("Remo")
             text.setSpan(
-                ForegroundColorSpan(TEAL), 8, text.length,
+                ForegroundColorSpan(TEAL), 0, 1,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             )
             this.text = text
@@ -920,7 +999,8 @@ class MainActivity : Activity() {
         } else if (entradas.length() == 0) {
             inputsCard.addView(subtitle(getString(R.string.no_inputs_returned)))
         } else {
-            // Linhas horizontais na mão, 3 por linha. GridLayout
+            // Linhas horizontais na mão, 3 por linha no celular
+            // e 5 no tablet. GridLayout
             // programático deixou as células invisíveis na TV real
             // mesmo com a lista cheia, então saiu daqui.
             var i = 0
@@ -928,7 +1008,8 @@ class MainActivity : Activity() {
                 val linha = row()
                 linha.layoutParams = LinearLayout.LayoutParams(match(), wrap())
                 var coluna = 0
-                while (coluna < 3 && i < entradas.length()) {
+                val porLinha = if (isTablet()) 5 else 3
+                while (coluna < porLinha && i < entradas.length()) {
                     val input = entradas.optJSONObject(i)
                     i++
                     coluna++
@@ -944,7 +1025,7 @@ class MainActivity : Activity() {
                         })
                     }, weightParams())
                 }
-                while (coluna < 3) {
+                while (coluna < porLinha) {
                     linha.addView(View(this), weightParams())
                     coluna++
                 }
@@ -965,14 +1046,16 @@ class MainActivity : Activity() {
         } else if (lista.length() == 0) {
             appsCard.addView(subtitle(getString(R.string.no_apps_returned)))
         } else {
-            // Linhas horizontais na mão, 4 por linha, mesmo motivo
+            // Linhas horizontais na mão, 4 por linha no celular
+            // e 7 no tablet, mesmo motivo
             // das entradas: nada de GridLayout programático aqui.
             var i = 0
             while (i < lista.length()) {
               val linha = row()
               linha.layoutParams = LinearLayout.LayoutParams(match(), wrap())
               var coluna = 0
-              while (coluna < 4 && i < lista.length()) {
+              val porLinha = if (isTablet()) 7 else 4
+              while (coluna < porLinha && i < lista.length()) {
                 val app = lista.optJSONObject(i)
                 i++
                 coluna++
@@ -1015,7 +1098,7 @@ class MainActivity : Activity() {
                 })
                 linha.addView(cell, weightParams())
               }
-              while (coluna < 4) {
+              while (coluna < porLinha) {
                 linha.addView(View(this), weightParams())
                 coluna++
               }

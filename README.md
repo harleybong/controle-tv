@@ -1,11 +1,11 @@
-# TVRemoteFree
+# Remo
 
 Controle remoto Android para TVs, só na rede local, sem conta, sem
 nuvem, sem anúncio e sem rastreador. Interface em Kotlin e núcleo em
 Rust via NDK, reaproveitável num controle para Windows depois, com
 correções sincronizadas entre as plataformas.
 
-Versão atual: 0.1.8
+Versão atual: 1.0.0
 
 O núcleo é organizado por adaptadores de sistema de TV, um para cada
 sistema, cobrindo várias marcas de uma vez. LG webOS é o primeiro e
@@ -46,6 +46,9 @@ até alguém confirmar numa TV de verdade.
 - Atualização automática pelo GitHub desde a primeira versão:
   verifica a última release, baixa o APK e abre o instalador do
   sistema.
+- Reconexão rápida ao reabrir, barra inferior que mostra só as
+  telas do estado atual com animação suave e estrutura de tablet
+  a partir de 600dp, com trilho lateral e grade larga.
 
 ## Como funciona por dentro
 
@@ -99,5 +102,9 @@ e sobe o APK direto na release com `gh release upload`.
 
 ## Apoie o projeto
 
-O TVRemoteFree é gratuito, sem anúncio e sem rastreador. Se ele te
+O Remo é gratuito, sem anúncio e sem rastreador. Se ele te
 ajuda, dá para apoiar pelo Ko-fi: https://ko-fi.com/harleynascimento
+
+## Licença
+
+MIT. Veja o arquivo LICENSE.

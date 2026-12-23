@@ -162,7 +162,16 @@ impl LgAdapter {
         };
         timeout_leitura(&ws, Duration::from_millis(200));
 
-        let hello = self.hello(&mut ws);
+        // TV já pareada: hello curto, a resposta que importa é a
+        // do registro. Primeiro pareamento mantém a espera cheia.
+        let hello = self.hello(
+            &mut ws,
+            if config.client_key.is_some() {
+                Duration::from_millis(600)
+            } else {
+                Duration::from_secs(3)
+            },
+        );
         let client_key = self.registrar(&mut ws, config.client_key.as_deref())?;
 
         let conn = Arc::new(Connection {
@@ -177,14 +186,28 @@ impl LgAdapter {
         // Se falhar, a conexão continua, mas o erro vai no aviso em
         // vez de sumir: sem MAC o Wake-on-LAN não funciona e quem
         // usa precisa saber.
-        let (macs, warning) =
+        // MACs já guardados não são relidos no caminho crítico.
+        let (macs, warning) = if config.known_mac_wifi.is_some() && config.known_mac_wired.is_some()
+        {
+            (
+                json!({
+                    "macWifi": config.known_mac_wifi,
+                    "macWired": config.known_mac_wired,
+                }),
+                None,
+            )
+        } else {
             match self.request("ssap://com.webos.service.connectionmanager/getinfo", None) {
                 Ok(p) => (parse::parse_macs(&p), None),
                 Err(e) => (
-                    json!({"macWifi": null, "macWired": null}),
+                    json!({
+                        "macWifi": config.known_mac_wifi,
+                        "macWired": config.known_mac_wired,
+                    }),
                     Some(i18n::fmt("mac_read_warning", &[&e])),
                 ),
-            };
+            }
+        };
 
         // Nome real da TV e modelo, campos comuns a todas as
         // marcas e separados: modelo nunca entra como nome. Na
@@ -192,12 +215,27 @@ impl LgAdapter {
         // configurado vem da descoberta SSDP direcionada ao IP,
         // o mesmo nome que aparece ao transmitir a tela. Se tudo
         // falhar, segue sem nome, sem aviso: é enfeite, não função.
-        let sistema = self.request("ssap://system/getSystemInfo", None).ok();
-        let tv_model = sistema.as_ref().and_then(parse::parse_tv_model);
-        let tv_name = sistema
-            .as_ref()
-            .and_then(parse::parse_tv_name)
-            .or_else(|| discovery::ssdp_name_for_ip(&config.ip, Duration::from_millis(1500)));
+        // Nome e modelo guardados pulam SSAP e SSDP. Faltando
+        // algum, lê o que falta, e a busca do nome por SSDP sai
+        // do caminho crítico quando já há nome guardado: a
+        // atualização dele vai em segundo plano, por evento.
+        let (tv_model, tv_name) = if config.known_tv_name.is_some()
+            && config.known_tv_model.is_some()
+        {
+            (config.known_tv_model.clone(), config.known_tv_name.clone())
+        } else {
+            let sistema = self.request("ssap://system/getSystemInfo", None).ok();
+            let modelo = sistema
+                .as_ref()
+                .and_then(parse::parse_tv_model)
+                .or_else(|| config.known_tv_model.clone());
+            let nome = sistema
+                .as_ref()
+                .and_then(parse::parse_tv_name)
+                .or_else(|| config.known_tv_name.clone())
+                .or_else(|| discovery::ssdp_name_for_ip(&config.ip, Duration::from_millis(1500)));
+            (modelo, nome)
+        };
 
         let info = ConnectInfo {
             system: TvSystem::LgWebOs.id().to_string(),
@@ -208,7 +246,7 @@ impl LgAdapter {
             hello,
             mac_wifi: macs["macWifi"].as_str().map(str::to_string),
             mac_wired: macs["macWired"].as_str().map(str::to_string),
-            tv_name,
+            tv_name: tv_name.clone(),
             tv_model,
             warning,
         };
@@ -221,15 +259,29 @@ impl LgAdapter {
         }
         *self.last_info.lock().unwrap() = Some(info.clone());
         self.push_event(json!({"type": "connected", "ip": info.ip}));
+        // Nome real atualizado em segundo plano, sem segurar a
+        // reconexão. Só avisa se mudou de verdade.
+        if config.client_key.is_some() {
+            let events = self.events.clone();
+            let ip = config.ip.clone();
+            let conhecido = tv_name.clone();
+            std::thread::spawn(move || {
+                if let Some(nome) = discovery::ssdp_name_for_ip(&ip, Duration::from_millis(1500)) {
+                    if Some(&nome) != conhecido.as_ref() {
+                        events.push(json!({"type": "tv_name", "tv_name": nome}));
+                    }
+                }
+            });
+        }
         Ok(info)
     }
 
-    fn hello(&self, ws: &mut Ws) -> Value {
+    fn hello(&self, ws: &mut Ws, espera: Duration) -> Value {
         let pedido = json!({"type": "hello", "id": "hello"}).to_string();
         if ws.send(Message::Text(pedido.into())).is_err() {
             return json!({});
         }
-        let fim = Instant::now() + Duration::from_secs(3);
+        let fim = Instant::now() + espera;
         while Instant::now() < fim {
             match ler_mensagem(ws) {
                 Leitura::Texto(texto) => {
@@ -368,20 +420,31 @@ impl LgAdapter {
 
     /// Pedido SSAP com resposta. Reconecta uma vez se a conexão caiu.
     pub fn request(&self, uri: &str, payload: Option<Value>) -> Result<Value> {
-        match self.request_once(uri, payload.clone()) {
+        match self.request_once(uri, payload.clone(), Duration::from_secs(10)) {
             Ok(v) => Ok(v),
             Err(e) => {
                 if self.is_connected() {
                     Err(e)
                 } else {
                     self.connect()?;
-                    self.request_once(uri, payload)
+                    self.request_once(uri, payload, Duration::from_secs(10))
                 }
             }
         }
     }
 
-    fn request_once(&self, uri: &str, payload: Option<Value>) -> Result<Value> {
+    /// Verificação curta ao voltar ao app: 1 segundo e sem
+    /// reconectar por dentro. Sem resposta, marca caída e quem
+    /// chama reconecta na hora, em vez de esperar 10 segundos.
+    pub fn ping(&self) -> Result<Value> {
+        if !self.is_connected() {
+            return Err(i18n::msg("no_connection"));
+        }
+        let payload = self.request_once("ssap://audio/getVolume", None, Duration::from_secs(1))?;
+        Ok(parse::parse_volume(&payload))
+    }
+
+    fn request_once(&self, uri: &str, payload: Option<Value>, espera: Duration) -> Result<Value> {
         let conn = self.connection()?;
         let id = format!("req_{}", self.next_id.fetch_add(1, Ordering::SeqCst));
         let (tx, rx): (Sender<Value>, Receiver<Value>) = channel();
@@ -394,10 +457,10 @@ impl LgAdapter {
             conn.pending.lock().unwrap().remove(&id);
             return Err(e);
         }
-        let resposta = match rx.recv_timeout(Duration::from_secs(10)) {
+        let resposta = match rx.recv_timeout(espera) {
             Ok(r) => r,
             Err(_) => {
-                // Sem resposta em 10 segundos a conexão não é
+                // Sem resposta no prazo a conexão não é
                 // confiável: marca caída para o estado não mentir e
                 // a próxima requisição reconectar.
                 conn.pending.lock().unwrap().remove(&id);
@@ -611,6 +674,7 @@ impl TvAdapter for LgAdapter {
                 "ssap://tv/switchInput",
                 Some(json!({"inputId": texto("id").ok_or_else(|| i18n::fmt("missing_field", &["id"]))?})),
             ),
+            "ping" => self.ping(),
             "get_volume" => {
                 let payload = self.request("ssap://audio/getVolume", None)?;
                 Ok(parse::parse_volume(&payload))

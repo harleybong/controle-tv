@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TVRemoteFree</string>
+    <string name="app_name">Remo</string>
     <string name="install_unknown_apps">Allow installing apps from this app to finish the update</string>
     <string name="status_searching_tv">Looking for the TV</string>
     <string name="core_unavailable">Rust core unavailable in this APK</string>

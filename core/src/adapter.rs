@@ -73,6 +73,13 @@ pub struct TvConfig {
     pub ip: String,
     pub client_key: Option<String>,
     pub cert_sha256: Option<String>,
+    /// Dados já guardados de uma conexão anterior. Com eles o
+    /// conectar não relê nome, modelo e MACs no caminho crítico,
+    /// que era parte da demora ao reabrir o app.
+    pub known_tv_name: Option<String>,
+    pub known_tv_model: Option<String>,
+    pub known_mac_wifi: Option<String>,
+    pub known_mac_wired: Option<String>,
 }
 
 /// Resultado de conectar e parear, devolvido para a interface gravar

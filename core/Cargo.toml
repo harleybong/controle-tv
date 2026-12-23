@@ -3,7 +3,7 @@ name = "controle-tv-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Núcleo do TVRemoteFree: adaptadores por sistema de TV, LG webOS primeiro, só na rede local"
+description = "Núcleo do Remo: adaptadores por sistema de TV, LG webOS primeiro, só na rede local"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

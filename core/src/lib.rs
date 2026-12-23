@@ -1,4 +1,4 @@
-//! Núcleo do TVRemoteFree.
+//! Núcleo do Remo.
 //!
 //! Fala com TVs só pela rede local, por adaptadores de sistema:
 //! LG webOS primeiro, com descoberta SSDP, pareamento SSAP em

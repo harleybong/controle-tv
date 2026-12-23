@@ -80,7 +80,7 @@ class TvController(
     private fun <T> withMulticastLock(block: () -> T): T {
         val wifi = ctx.applicationContext
             .getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val lock = wifi.createMulticastLock("tvremotefree-ssdp").apply {
+        val lock = wifi.createMulticastLock("remo-ssdp").apply {
             setReferenceCounted(false)
             acquire()
         }
@@ -107,6 +107,7 @@ class TvController(
         clientKey: String?,
         certSha256: String?,
         system: String = "lg-webos",
+        known: SavedTv? = null,
     ): Future<JSONObject> = executor.submit<JSONObject> {
         withMulticastLock {
             commandBlocking(
@@ -117,6 +118,12 @@ class TvController(
                     .apply {
                         clientKey?.let { put("clientKey", it) }
                         certSha256?.let { put("certSha256", it) }
+                        // Dados guardados: o núcleo pula as
+                        // leituras deles e reconecta mais rápido.
+                        known?.tvName?.let { put("knownTvName", it) }
+                        known?.tvModel?.let { put("knownTvModel", it) }
+                        known?.macWifi?.let { put("knownMacWifi", it) }
+                        known?.macWired?.let { put("knownMacWired", it) }
                     }
             )
         }
@@ -192,7 +199,7 @@ class TvController(
             }
         }.apply {
             isDaemon = true
-            name = "tvremotefree-events"
+            name = "remo-events"
             start()
         }
     }

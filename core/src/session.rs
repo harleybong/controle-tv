@@ -125,6 +125,10 @@ impl Session {
                     ip: texto("ip").ok_or_else(|| i18n::fmt("missing_field", &["ip"]))?,
                     client_key: texto("clientKey"),
                     cert_sha256: texto("certSha256"),
+                    known_tv_name: texto("knownTvName"),
+                    known_tv_model: texto("knownTvModel"),
+                    known_mac_wifi: texto("knownMacWifi"),
+                    known_mac_wired: texto("knownMacWired"),
                 };
                 let info = self.connect(config)?;
                 Ok(serde_json::to_value(info).unwrap_or(json!({})))

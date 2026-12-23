@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TVRemoteFree</string>
+    <string name="app_name">Remo</string>
     <string name="install_unknown_apps">Permite instalar aplicaciones desde esta aplicación para completar la actualización</string>
     <string name="status_searching_tv">Buscando la TV</string>
     <string name="core_unavailable">Núcleo Rust no disponible en este APK</string>
