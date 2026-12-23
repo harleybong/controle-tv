@@ -77,12 +77,12 @@ jobs:
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)
           APK=$(ls android/app/build/outputs/apk/release/app-release*.apk | head -n 1)
-          mv "$APK" "android/app/build/outputs/apk/release/TVRemoteFree-${VERSION}.apk"
+          mv "$APK" "android/app/build/outputs/apk/release/Remo-${VERSION}.apk"
           ls android/app/build/outputs/apk/release/
       - uses: actions/upload-artifact@v4
         with:
-          name: TVRemoteFree-Android
-          path: android/app/build/outputs/apk/release/TVRemoteFree-*.apk
+          name: Remo-Android
+          path: android/app/build/outputs/apk/release/Remo-*.apk
 
   release:
     name: Publicar APK na release
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: TVRemoteFree-Android
+          name: Remo-Android
           path: dist
       - name: Conferir versão da tag
         env:
