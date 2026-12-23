@@ -31,6 +31,7 @@ import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -124,6 +125,7 @@ class MainActivity : Activity() {
             targetSystem = tv.system
             targetUuid = tv.uuid
             status = getString(R.string.status_connecting_to, tv.displayName)
+            connecting = true
             render()
             connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
         } else {
@@ -463,13 +465,41 @@ class MainActivity : Activity() {
         await(controller.button(name), {}, { onRequestError(it) })
     }
 
+
+    /** Título de diálogo com X visível para fechar, padrão de
+     * todos os apps: painel sobreposto nunca depende só de voltar
+     * ou tocar fora. O X tem rótulo acessível Fechar. */
+    private fun dialogTitle(text: String, onClose: () -> Unit): View =
+        row().apply {
+            setPadding(dp(20), dp(14), dp(10), dp(2))
+            addView(title(text, 19f), LinearLayout.LayoutParams(0, wrap(), 1f))
+            addView(Button(this@MainActivity).apply {
+                this.text = "\u2715"
+                contentDescription = getString(R.string.close)
+                isAllCaps = false
+                textSize = 15f
+                setTextColor(MUTED)
+                background = glass(radius = 999)
+                minWidth = dp(44)
+                minHeight = dp(44)
+                setPadding(0, 0, 0, 0)
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    onClose()
+                }
+            }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }
+
     /** Renomear a TV salva. O nome fica só neste aparelho e tem
      * prioridade sobre o nome que a TV devolve; apagar o campo
      * volta a mostrar o nome da TV. Vale para qualquer marca. */
     private fun renameDialog(tv: SavedTv) {
         val field = editText(getString(R.string.rename_tv_hint), tv.customName ?: "", singleLine = true)
-        AlertDialog.Builder(this)
-            .setTitle(R.string.rename_tv_title)
+        lateinit var dialog: AlertDialog
+        dialog = AlertDialog.Builder(this)
+            .setCustomTitle(
+                dialogTitle(getString(R.string.rename_tv_title)) { dialog.dismiss() }
+            )
             .setMessage(
                 getString(
                     R.string.rename_tv_message,
@@ -489,7 +519,8 @@ class MainActivity : Activity() {
                 toast(getString(R.string.toast_name_updated))
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .create()
+        dialog.show()
     }
 
     private fun powerToggle() {
@@ -552,27 +583,109 @@ class MainActivity : Activity() {
     }
 
     private fun offerUpdate(release: UpdateChecker.Release) {
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.update_available_title, release.version))
+        lateinit var dialog: AlertDialog
+        dialog = AlertDialog.Builder(this)
+            .setCustomTitle(
+                dialogTitle(
+                    getString(R.string.update_available_title, release.version)
+                ) { dialog.dismiss() }
+            )
             .setMessage(
                 release.notes?.take(600)
                     ?: getString(R.string.update_download_prompt)
             )
             .setPositiveButton(R.string.download) { _, _ ->
-                toast(getString(R.string.toast_downloading_update))
-                Thread {
-                    val file = UpdateChecker.downloadApk(this, release)
-                    runOnUiThread {
-                        if (file == null) {
-                            toast(getString(R.string.toast_update_download_failed))
-                        } else {
-                            ApkInstaller.installApk(this, file)
-                        }
-                    }
-                }.start()
+                downloadUpdate(release)
             }
             .setNegativeButton(R.string.later, null)
-            .show()
+            .create()
+        dialog.show()
+    }
+
+    /** Download da atualização com progresso visível, erro com
+     * motivo e tentar de novo, padrão de todos os apps. Fechar no
+     * X durante o download cancela a espera na tela, o arquivo
+     * parcial é descartado pelo núcleo do download. */
+    private fun downloadUpdate(release: UpdateChecker.Release) {
+        val percent = subtitle(getString(R.string.update_progress_unknown))
+        val bar = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            max = 100
+            isIndeterminate = true
+            layoutParams = LinearLayout.LayoutParams(match(), wrap()).apply {
+                setMargins(dp(4), dp(6), dp(4), dp(6))
+            }
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(6), dp(20), dp(10))
+            addView(percent)
+            addView(bar)
+        }
+        lateinit var dialog: AlertDialog
+        dialog = AlertDialog.Builder(this)
+            .setCustomTitle(
+                dialogTitle(getString(R.string.update_downloading_title)) {
+                    dialog.dismiss()
+                }
+            )
+            .setView(body)
+            .setCancelable(false)
+            .create()
+        dialog.show()
+        Thread {
+            val result = UpdateChecker.downloadApk(this, release) { value ->
+                runOnUiThread {
+                    if (value in 0..100) {
+                        bar.isIndeterminate = false
+                        bar.progress = value
+                        percent.text =
+                            getString(R.string.update_progress_percent, value)
+                    }
+                }
+            }
+            runOnUiThread {
+                if (!dialog.isShowing) return@runOnUiThread
+                dialog.dismiss()
+                when (result) {
+                    is UpdateChecker.DownloadResult.Success ->
+                        ApkInstaller.installApk(this, result.file)
+                    is UpdateChecker.DownloadResult.Failure ->
+                        updateDownloadError(release, result)
+                }
+            }
+        }.start()
+    }
+
+    private fun updateDownloadError(
+        release: UpdateChecker.Release,
+        failure: UpdateChecker.DownloadResult.Failure,
+    ) {
+        val reason = when (failure.reason) {
+            UpdateChecker.DownloadError.NO_FILE ->
+                getString(R.string.update_error_no_file)
+            UpdateChecker.DownloadError.HTTP ->
+                getString(R.string.update_error_http, failure.detail)
+            UpdateChecker.DownloadError.INCOMPLETE ->
+                getString(R.string.update_error_incomplete)
+            UpdateChecker.DownloadError.NETWORK ->
+                getString(R.string.update_error_network)
+        }
+        lateinit var dialog: AlertDialog
+        dialog = AlertDialog.Builder(this)
+            .setCustomTitle(
+                dialogTitle(getString(R.string.update_download_error_title)) {
+                    dialog.dismiss()
+                }
+            )
+            .setMessage(reason)
+            .setPositiveButton(R.string.retry) { _, _ ->
+                downloadUpdate(release)
+            }
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.show()
     }
 
     // ---------- desenho ----------
@@ -583,15 +696,16 @@ class MainActivity : Activity() {
         resources.configuration.smallestScreenWidthDp >= 600
 
     /** Barra inteligente: só o que faz sentido no estado atual.
-     * Sem TV salva, só buscar e ajustes no Início. TV salva e
-     * desconectada, Início e Controle para religar. Conectada ou
-     * conectando, as quatro telas. */
-    private fun visibleTabs(): List<Tab> = when {
-        saved == null -> listOf(Tab.HOME)
-        connected || connecting ->
+     * Sem TV conectada, só o Início, mesmo com TV salva
+     * desconectada. Conectando ou conectada, as quatro telas
+     * entram com animação. Desconectou em outra aba, o render
+     * volta para o Início e a barra encolhe suave. */
+    private fun visibleTabs(): List<Tab> =
+        if (connected || connecting) {
             listOf(Tab.HOME, Tab.CONTROL, Tab.APPS, Tab.KEYBOARD)
-        else -> listOf(Tab.HOME, Tab.CONTROL)
-    }
+        } else {
+            listOf(Tab.HOME)
+        }
 
     private fun render() {
         statusLabel = null

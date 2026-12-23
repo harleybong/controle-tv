@@ -34,8 +34,6 @@
     <string name="update_download_prompt">Download and open the system installer?</string>
     <string name="download">Download</string>
     <string name="later">Later</string>
-    <string name="toast_downloading_update">Downloading update</string>
-    <string name="toast_update_download_failed">Update download failed</string>
     <string name="tab_home">Home</string>
     <string name="tab_control">Remote</string>
     <string name="tab_apps">Apps</string>
@@ -109,4 +107,14 @@
     <string name="language_spanish">Español</string>
     <string name="core_no_response">the core did not respond</string>
     <string name="core_error_no_detail">core error with no detail</string>
+    <string name="close">Close</string>
+    <string name="retry">Try again</string>
+    <string name="update_downloading_title">Downloading update</string>
+    <string name="update_progress_percent">%1$d%% downloaded</string>
+    <string name="update_progress_unknown">Downloading, size not reported by the server</string>
+    <string name="update_download_error_title">Download failed</string>
+    <string name="update_error_no_file">This release has no APK file to download.</string>
+    <string name="update_error_http">The server answered with error %1$d. Check your connection and try again.</string>
+    <string name="update_error_incomplete">The file arrived incomplete and was discarded. Try again.</string>
+    <string name="update_error_network">No connection to the server. Check your internet and try again.</string>
 </resources>

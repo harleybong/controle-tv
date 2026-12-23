@@ -34,8 +34,6 @@
     <string name="update_download_prompt">¿Descargar y abrir el instalador del sistema?</string>
     <string name="download">Descargar</string>
     <string name="later">Después</string>
-    <string name="toast_downloading_update">Descargando actualización</string>
-    <string name="toast_update_download_failed">La descarga de la actualización falló</string>
     <string name="tab_home">Inicio</string>
     <string name="tab_control">Control</string>
     <string name="tab_apps">Apps</string>
@@ -109,4 +107,14 @@
     <string name="language_spanish">Español</string>
     <string name="core_no_response">el núcleo no respondió</string>
     <string name="core_error_no_detail">error del núcleo sin detalle</string>
+    <string name="close">Cerrar</string>
+    <string name="retry">Intentar de nuevo</string>
+    <string name="update_downloading_title">Descargando actualización</string>
+    <string name="update_progress_percent">%1$d%% descargado</string>
+    <string name="update_progress_unknown">Descargando, el servidor no informó el tamaño</string>
+    <string name="update_download_error_title">La descarga falló</string>
+    <string name="update_error_no_file">Esta versión no tiene archivo APK para descargar.</string>
+    <string name="update_error_http">El servidor respondió con error %1$d. Revisa la conexión e intenta de nuevo.</string>
+    <string name="update_error_incomplete">El archivo llegó incompleto y fue descartado. Intenta de nuevo.</string>
+    <string name="update_error_network">Sin conexión con el servidor. Revisa internet e intenta de nuevo.</string>
 </resources>

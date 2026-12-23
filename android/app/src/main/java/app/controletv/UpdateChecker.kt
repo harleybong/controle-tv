@@ -95,8 +95,27 @@ object UpdateChecker {
         return 0
     }
 
-    fun downloadApk(ctx: Context, release: Release): File? {
-        val url = release.apkUrl ?: return null
+    enum class DownloadError { NO_FILE, HTTP, INCOMPLETE, NETWORK }
+
+    sealed class DownloadResult {
+        data class Success(val file: File) : DownloadResult()
+        data class Failure(
+            val reason: DownloadError,
+            val detail: Int = 0,
+        ) : DownloadResult()
+    }
+
+    /** Baixa o APK reportando progresso de 0 a 100, ou -1 quando o
+     * servidor não informa o tamanho. Erro volta com motivo para a
+     * tela mostrar e oferecer tentar de novo. Tamanho conferido
+     * contra o anunciado, arquivo parcial nunca vira instalador. */
+    fun downloadApk(
+        ctx: Context,
+        release: Release,
+        onProgress: (Int) -> Unit = {},
+    ): DownloadResult {
+        val url = release.apkUrl
+            ?: return DownloadResult.Failure(DownloadError.NO_FILE)
         return try {
             val c = URL(url).openConnection() as HttpURLConnection
             c.requestMethod = "GET"
@@ -106,18 +125,45 @@ object UpdateChecker {
                 "User-Agent", "Remo/${BuildConfig.VERSION_NAME} (Android)"
             )
             if (c.responseCode != 200) {
+                val code = c.responseCode
                 c.disconnect()
-                return null
+                return DownloadResult.Failure(DownloadError.HTTP, code)
             }
+            val total = c.contentLengthLong
             val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
             val out = File(dir, "remo-${release.tag}.apk")
+            var done = 0L
+            var lastPercent = -2
             c.inputStream.use { input ->
-                out.outputStream().use { output -> input.copyTo(output) }
+                out.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        done += read
+                        val percent = if (total > 0) {
+                            ((done * 100) / total).toInt().coerceIn(0, 100)
+                        } else {
+                            -1
+                        }
+                        if (percent != lastPercent) {
+                            lastPercent = percent
+                            onProgress(percent)
+                        }
+                    }
+                }
             }
             c.disconnect()
-            if (out.length() > 0) out else null
+            if (done <= 0 || (total > 0 && done != total)) {
+                out.delete()
+                DownloadResult.Failure(DownloadError.INCOMPLETE)
+            } else {
+                onProgress(100)
+                DownloadResult.Success(out)
+            }
         } catch (_: Exception) {
-            null
+            DownloadResult.Failure(DownloadError.NETWORK)
         }
     }
 
