@@ -5,7 +5,7 @@ nuvem, sem anúncio e sem rastreador. Interface em Kotlin e núcleo em
 Rust via NDK, reaproveitável num controle para Windows depois, com
 correções sincronizadas entre as plataformas.
 
-Versão atual: 1.0.0
+Versão atual: 1.0.1
 
 O núcleo é organizado por adaptadores de sistema de TV, um para cada
 sistema, cobrindo várias marcas de uma vez. LG webOS é o primeiro e

@@ -102,6 +102,15 @@ class MainActivity : Activity() {
     private var targetUuid: String? = null
 
     private var statusLabel: TextView? = null
+    // Última aba e último conjunto de abas desenhados: animação de
+    // entrada só em troca de aba ou de contexto da barra. Render
+    // repetido na mesma tela, como os da busca de TV, não zera
+    // alpha nem reanima, senão a tela pisca a cada redesenho.
+    private var lastRenderedTab: Tab? = null
+    private var lastVisibleTabs: List<Tab>? = null
+    private var contentScroll: ScrollView? = null
+    private var searchButton: Button? = null
+    private var emptyHint: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -256,9 +265,17 @@ class MainActivity : Activity() {
                 }
             }
             "disconnected" -> {
-                if (connected) setStatus(getString(R.string.status_connection_dropped))
+                // Evento repetido de queda não redesenha a tela:
+                // só a transição de conectado para desconectado,
+                // ou aba que deixou de existir na barra.
+                val estavaConectado = connected
                 connected = false
-                render()
+                if (estavaConectado) {
+                    setStatus(getString(R.string.status_connection_dropped))
+                    render()
+                } else if (tab !in visibleTabs()) {
+                    render()
+                }
             }
             else -> {
                 val payload = event.optJSONObject("payload") ?: return
@@ -415,29 +432,80 @@ class MainActivity : Activity() {
     }
 
     private fun refreshAppsAndInputs() {
+        // Lista igual à já desenhada não redesenha: atualizar a
+        // aba Apps não pode piscar a tela à toa.
         await(controller.listApps(), { result ->
-            apps = result
-            if (tab == Tab.APPS) render()
+            if (apps?.toString() != result.toString()) {
+                apps = result
+                if (tab == Tab.APPS) render()
+            }
         }, { onRequestError(it) })
         await(controller.listInputs(), { result ->
-            inputs = result
-            if (tab == Tab.APPS) render()
+            if (inputs?.toString() != result.toString()) {
+                inputs = result
+                if (tab == Tab.APPS) render()
+            }
         }, { onRequestError(it) })
     }
+
+    /** Botão de busca e aviso de lista vazia atualizados no lugar,
+     * sem redesenhar a tela: começar e terminar uma busca não pode
+     * piscar o Início inteiro. */
+    private fun updateSearchButton() {
+        searchButton?.apply {
+            text = getString(
+                if (searching) R.string.searching else R.string.search_tvs
+            )
+            isEnabled = !searching
+        }
+        emptyHint?.visibility =
+            if (!searching && discovered.length() == 0) View.VISIBLE
+            else View.GONE
+    }
+
+    /** Uma linha por TV: resposta repetida da mesma TV não vira
+     * item duplicado nem redesenho. */
+    private fun dedupeDiscovered(result: JSONArray): JSONArray {
+        val seen = mutableSetOf<String>()
+        val deduped = JSONArray()
+        for (i in 0 until result.length()) {
+            val tv = result.optJSONObject(i) ?: continue
+            val key = tv.optString("ip").ifBlank {
+                strOrNull(tv, "uuid") ?: ""
+            }
+            if (key.isNotBlank() && seen.add(key)) deduped.put(tv)
+        }
+        return deduped
+    }
+
+    private fun discoveredSignature(list: JSONArray): String =
+        buildString {
+            for (i in 0 until list.length()) {
+                val tv = list.optJSONObject(i) ?: continue
+                append(tv.optString("ip")).append('|')
+                append(strOrNull(tv, "name") ?: "").append('|')
+                append(strOrNull(tv, "system") ?: "").append('|')
+                append(strOrNull(tv, "uuid") ?: "").append(';')
+            }
+        }
 
     private fun searchTvs() {
         if (searching) return
         searching = true
         setStatus(getString(R.string.status_searching_network))
-        if (tab == Tab.HOME) render()
+        updateSearchButton()
         await(controller.discover(), { result ->
             searching = false
-            discovered = result
+            val deduped = dedupeDiscovered(result)
+            val mudouLista =
+                discoveredSignature(deduped) != discoveredSignature(discovered)
+            discovered = deduped
+            var mudouNome = false
             // Descoberta também atualiza o nome real da TV salva,
             // sem apagar o nome escolhido no renomear local.
             saved?.let { current ->
-                for (i in 0 until result.length()) {
-                    val found = result.optJSONObject(i) ?: continue
+                for (i in 0 until deduped.length()) {
+                    val found = deduped.optJSONObject(i) ?: continue
                     if (found.optString("ip") != current.ip) continue
                     val realName = strOrNull(found, "name") ?: continue
                     if (realName != current.tvName) {
@@ -446,18 +514,25 @@ class MainActivity : Activity() {
                         TvStore.save(this, updated)
                         targetName = updated.displayName
                         targetTvName = realName
+                        mudouNome = true
                     }
                 }
             }
             setStatus(
-                if (result.length() == 0) getString(R.string.status_no_tv_found_network)
+                if (deduped.length() == 0) getString(R.string.status_no_tv_found_network)
                 else getString(R.string.status_tap_tv_pair)
             )
-            if (tab == Tab.HOME) render()
+            // Só redesenha se algo visível mudou. Busca que acha
+            // as mesmas TVs termina sem tocar na tela.
+            if (tab == Tab.HOME && (mudouLista || mudouNome)) {
+                render()
+            } else {
+                updateSearchButton()
+            }
         }, { message ->
             searching = false
             setStatus(message)
-            if (tab == Tab.HOME) render()
+            updateSearchButton()
         })
     }
 
@@ -709,27 +784,42 @@ class MainActivity : Activity() {
 
     private fun render() {
         statusLabel = null
-        if (tab !in visibleTabs()) tab = Tab.HOME
+        val tabs = visibleTabs()
+        if (tab !in tabs) tab = Tab.HOME
+        // Animação de entrada só na primeira tela e na troca de
+        // aba. Redesenho da mesma tela, como o fim de uma busca
+        // ou um evento da TV, entra direto no estado final e
+        // mantém a rolagem: nada de alpha zerado piscando.
+        val trocouAba = lastRenderedTab != null && lastRenderedTab != tab
+        val primeiraTela = lastRenderedTab == null
+        val scrollY =
+            if (trocouAba || primeiraTela) 0
+            else contentScroll?.scrollY ?: 0
         val content = when (tab) {
             Tab.HOME -> homeTab()
             Tab.CONTROL -> controlTab()
             Tab.APPS -> appsTab()
             Tab.KEYBOARD -> keyboardTab()
         }
-        // Transição suave de aba, sem atrasar a navegação.
-        content.alpha = 0f
-        content.translationX = dp(14).toFloat()
-        content.animate().alpha(1f).translationX(0f).setDuration(180).start()
+        if (primeiraTela || trocouAba) {
+            // Transição suave de aba, sem atrasar a navegação.
+            content.alpha = 0f
+            content.translationX = dp(14).toFloat()
+            content.animate().alpha(1f).translationX(0f)
+                .setDuration(180).start()
+        }
+        lastRenderedTab = tab
+        // Itens da barra animam só quando o conjunto muda, entrar
+        // ou sair de contexto. Mesmo conjunto, barra nasce pronta.
+        val bar = floatingBar(animateItems = lastVisibleTabs != tabs)
+        lastVisibleTabs = tabs
         if (isTablet()) {
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 background = appBackground()
                 setPadding(dp(12), dp(12), dp(12), dp(12))
             }
-            root.addView(
-                floatingBar(),
-                LinearLayout.LayoutParams(dp(104), match())
-            )
+            root.addView(bar, LinearLayout.LayoutParams(dp(104), match()))
             root.addView(
                 content,
                 LinearLayout.LayoutParams(0, match(), 1f).apply {
@@ -737,6 +827,7 @@ class MainActivity : Activity() {
                 }
             )
             setContentView(root)
+            restoreScroll(scrollY)
             return
         }
         val root = FrameLayout(this).apply {
@@ -749,16 +840,22 @@ class MainActivity : Activity() {
         // Barra flutuante igual à do Recomp: pílula solta das
         // bordas, sobre o conteúdo, com respiro embaixo das telas
         // para o último item ficar visível acima dela.
-        val bar = floatingBar()
         val params = FrameLayout.LayoutParams(match(), wrap()).apply {
             gravity = Gravity.BOTTOM
             setMargins(dp(16), 0, dp(16), dp(16))
         }
         root.addView(bar, params)
         setContentView(root)
+        restoreScroll(scrollY)
     }
 
-    private fun floatingBar(): View {
+    private fun restoreScroll(scrollY: Int) {
+        if (scrollY <= 0) return
+        val scroll = contentScroll ?: return
+        scroll.post { scroll.scrollTo(0, scrollY) }
+    }
+
+    private fun floatingBar(animateItems: Boolean): View {
         val tablet = isTablet()
         val bar = LinearLayout(this).apply {
             orientation =
@@ -775,12 +872,15 @@ class MainActivity : Activity() {
         ).filter { it.third in visibleTabs() }
         itens.forEachIndexed { indice, (icon, label, target) ->
             val botao = barButton(icon, label, target)
-            // Entrada suave de item novo da barra ao mudar de
-            // contexto, nunca aparecendo de forma brusca.
-            botao.alpha = 0f
-            botao.translationY = dp(10).toFloat()
-            botao.animate().alpha(1f).translationY(0f)
-                .setStartDelay(indice * 35L).setDuration(200).start()
+            if (animateItems) {
+                // Entrada suave de item novo da barra ao mudar de
+                // contexto, nunca aparecendo de forma brusca.
+                // Redesenho sem mudança de contexto não reanima.
+                botao.alpha = 0f
+                botao.translationY = dp(10).toFloat()
+                botao.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(indice * 35L).setDuration(200).start()
+            }
             bar.addView(
                 botao,
                 if (tablet) {
@@ -810,13 +910,16 @@ class MainActivity : Activity() {
             setPadding(dp(4), dp(6), dp(4), dp(6))
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                val jaEstava = tab == target
                 if (target != Tab.HOME && saved == null) {
                     toast(getString(R.string.toast_pair_tv_first))
                     tab = Tab.HOME
                 } else {
                     tab = target
                 }
-                render()
+                // Tocar na aba já aberta não redesenha: no Início
+                // isso só dispara uma nova busca, sem piscar.
+                if (!jaEstava) render()
                 if (tab == Tab.HOME) searchTvs()
                 if (tab == Tab.APPS && (apps == null || apps?.length() == 0)) refreshAppsAndInputs()
                 if (tab == Tab.CONTROL) refreshVolume()
@@ -915,6 +1018,9 @@ class MainActivity : Activity() {
         found.addView(
             button(getString(if (searching) R.string.searching else R.string.search_tvs), primary = true) {
                 searchTvs()
+            }.also {
+                searchButton = it
+                it.isEnabled = !searching
             }
         )
         for (i in 0 until discovered.length()) {
@@ -940,10 +1046,15 @@ class MainActivity : Activity() {
             }, wrapParams())
             found.addView(line)
         }
-        if (!searching && discovered.length() == 0) {
-            found.addView(
-                subtitle(getString(R.string.no_tv_found_hint))
-            )
+        if (discovered.length() == 0) {
+            // Referência guardada para esconder durante a busca
+            // sem redesenhar a tela.
+            val hint = subtitle(getString(R.string.no_tv_found_hint))
+            hint.visibility = if (searching) View.GONE else View.VISIBLE
+            emptyHint = hint
+            found.addView(hint)
+        } else {
+            emptyHint = null
         }
         column.addView(found)
 
@@ -1403,6 +1514,7 @@ class MainActivity : Activity() {
     private fun scroll(content: View) = ScrollView(this).apply {
         isFillViewport = true
         addView(content)
+        contentScroll = this
     }
 
     private fun card() = LinearLayout(this).apply {
