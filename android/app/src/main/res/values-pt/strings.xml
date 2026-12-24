@@ -10,7 +10,6 @@
     <string name="pairing_prompt">Aceite o pareamento na tela da TV</string>
     <string name="status_connected">Conectado</string>
     <string name="status_connection_dropped">Conexão com a TV caiu</string>
-    <string name="toast_text_field_open">Campo de texto aberto na TV</string>
     <string name="error_no_detail">erro sem detalhe</string>
     <string name="status_disconnected">Desconectado</string>
     <string name="status_searching_network">Buscando TVs na rede</string>
@@ -38,6 +37,7 @@
     <string name="tab_control">Controle</string>
     <string name="tab_apps">Apps</string>
     <string name="tab_keyboard">Teclado</string>
+    <string name="tab_keyboard_field_open">Teclado, campo de texto aberto na TV</string>
     <string name="toast_pair_tv_first">Pareie uma TV primeiro</string>
     <string name="greeting_morning">Bom dia</string>
     <string name="greeting_afternoon">Boa tarde</string>

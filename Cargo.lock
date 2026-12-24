@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "controle-tv-android"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "controle-tv-core",
  "jni",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "controle-tv-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "rustls",
  "serde",

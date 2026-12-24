@@ -94,6 +94,9 @@ class MainActivity : Activity() {
     private var apps: JSONArray? = null
     private var inputs: JSONArray? = null
     private var keyboardText = ""
+    // Campo de texto focado na TV: só marca a aba Teclado com um
+    // ponto, nunca troca de aba sozinho.
+    private var fieldFocused = false
     private var ipText = ""
     private var targetName = "LG TV"
     /** Nome real vindo da descoberta, para gravar ao parear. */
@@ -111,6 +114,8 @@ class MainActivity : Activity() {
     private var contentScroll: ScrollView? = null
     private var searchButton: Button? = null
     private var emptyHint: TextView? = null
+    private var keyboardDot: View? = null
+    private var keyboardBarButton: Button? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -152,7 +157,8 @@ class MainActivity : Activity() {
         if (!::controller.isInitialized) return
         // Eventos só em primeiro plano. Na volta, a fila do núcleo
         // entrega o que chegou, inclusive campo de texto focado na
-        // TV, que abre a aba Teclado pelo caminho de sempre.
+        // TV, que só acende o ponto da aba Teclado, sem trocar de
+        // aba na volta.
         controller.startEvents()
         // A conexão costuma cair com o app em segundo plano, wifi
         // economizando energia ou a TV fechando o soquete parado, e
@@ -270,6 +276,7 @@ class MainActivity : Activity() {
                 // ou aba que deixou de existir na barra.
                 val estavaConectado = connected
                 connected = false
+                fieldFocused = false
                 if (estavaConectado) {
                     setStatus(getString(R.string.status_connection_dropped))
                     render()
@@ -297,15 +304,30 @@ class MainActivity : Activity() {
                     })
                 }
                 val widget = payload.optJSONObject("currentWidget")
-                if (widget != null && widget.optBoolean("focus")) {
-                    if (tab != Tab.KEYBOARD && saved != null) {
-                        tab = Tab.KEYBOARD
-                        render()
-                        toast(getString(R.string.toast_text_field_open))
-                    }
+                if (widget != null) {
+                    // Campo focado na TV não redireciona mais para
+                    // Teclado: quem está em Controle fica em
+                    // Controle e vai ao Teclado quando quiser. O
+                    // aviso é um ponto discreto na aba, atualizado
+                    // no lugar, sem redesenhar a tela nem piscar.
+                    setFieldFocused(widget.optBoolean("focus"))
                 }
             }
         }
+    }
+
+    private fun setFieldFocused(focused: Boolean) {
+        if (fieldFocused == focused) return
+        fieldFocused = focused
+        updateKeyboardDot()
+    }
+
+    private fun updateKeyboardDot() {
+        val show = fieldFocused && tab != Tab.KEYBOARD
+        keyboardDot?.visibility = if (show) View.VISIBLE else View.GONE
+        keyboardBarButton?.contentDescription =
+            if (show) getString(R.string.tab_keyboard_field_open)
+            else getString(R.string.tab_keyboard)
     }
 
     private fun <T> await(
@@ -856,6 +878,8 @@ class MainActivity : Activity() {
     }
 
     private fun floatingBar(animateItems: Boolean): View {
+        keyboardDot = null
+        keyboardBarButton = null
         val tablet = isTablet()
         val bar = LinearLayout(this).apply {
             orientation =
@@ -881,8 +905,30 @@ class MainActivity : Activity() {
                 botao.animate().alpha(1f).translationY(0f)
                     .setStartDelay(indice * 35L).setDuration(200).start()
             }
+            val item: View = if (target == Tab.KEYBOARD) {
+                // Ponto discreto de campo aberto na TV, sobre o
+                // canto do botão, sem mudar o tamanho do item.
+                keyboardBarButton = botao
+                val dot = View(this).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(TEAL)
+                    }
+                }
+                keyboardDot = dot
+                FrameLayout(this).apply {
+                    addView(botao, FrameLayout.LayoutParams(match(), wrap()))
+                    addView(dot, FrameLayout.LayoutParams(dp(8), dp(8)).apply {
+                        gravity = Gravity.TOP or Gravity.END
+                        setMargins(0, dp(6), dp(10), 0)
+                    })
+                }
+            } else {
+                botao
+            }
+            if (target == Tab.KEYBOARD) updateKeyboardDot()
             bar.addView(
-                botao,
+                item,
                 if (tablet) {
                     LinearLayout.LayoutParams(match(), wrap()).apply {
                         setMargins(0, dp(2), 0, dp(2))

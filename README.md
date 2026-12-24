@@ -5,7 +5,7 @@ nuvem, sem anúncio e sem rastreador. Interface em Kotlin e núcleo em
 Rust via NDK, reaproveitável num controle para Windows depois, com
 correções sincronizadas entre as plataformas.
 
-Versão atual: 1.0.1
+Versão atual: 1.0.2
 
 O núcleo é organizado por adaptadores de sistema de TV, um para cada
 sistema, cobrindo várias marcas de uma vez. LG webOS é o primeiro e
@@ -35,7 +35,9 @@ até alguém confirmar numa TV de verdade.
   abertura direta ao tocar.
 - Teclado: campo grande para colar ou digitar, enviar para a TV,
   apagar na TV e Enter. É o uso principal, colar texto sem digitar
-  com o controle.
+  com o controle. Campo de texto focado na TV não troca de aba
+  sozinho: um ponto discreto marca a aba Teclado e a pessoa vai
+  quando quiser.
 - Descoberta SSDP com varredura da porta 3001 como reserva,
   pareamento SSAP com aviso na tela da TV, certificado da TV fixado
   por sha256 depois do primeiro pareamento e Wake-on-LAN para ligar
