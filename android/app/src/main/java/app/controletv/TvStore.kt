@@ -102,5 +102,6 @@ object TvStore {
 /** Nome do sistema para mostrar na tela. */
 fun systemLabel(system: String?): String = when (system) {
     "lg-webos", null, "" -> "LG webOS"
+    "samsung-tizen" -> "Samsung Tizen"
     else -> system
 }

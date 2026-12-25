@@ -241,6 +241,29 @@ pub fn msg_in(lang: Lang, chave: &str) -> &'static str {
             "internal core failure, session preserved",
             "error interno del núcleo, sesión preservada",
         ),
+        "unknown_operation_samsung" => (
+            "operação desconhecida para Samsung Tizen: {0}",
+            "unknown operation for Samsung Tizen: {0}",
+            "operación desconocida para Samsung Tizen: {0}",
+        ),
+        "samsung_standby" => (
+            "a TV Samsung está em espera e o canal de controle está fechado. Ligue a TV e tente de novo.",
+            "the Samsung TV is in standby and the control channel is closed. Turn the TV on and try again.",
+            "la TV Samsung está en espera y el canal de control está cerrado. Enciende la TV e inténtalo de nuevo.",
+        ),
+        "samsung_apps_no_answer" => (
+            "a TV Samsung não respondeu a lista de apps. Alguns anos de modelo não devolvem essa lista.",
+            "the Samsung TV did not answer the app list. Some model years do not return that list.",
+            "la TV Samsung no respondió la lista de aplicaciones. Algunos años de modelo no devuelven esa lista.",
+        ),
+        "report_untested" => (
+            "implementado sem teste em TV real",
+            "implemented without a real TV test",
+            "implementado sin prueba en una TV real",
+        ),
+        "report_yes" => ("sim", "yes", "sí"),
+        "report_no" => ("não", "no", "no"),
+        "report_unknown" => ("não informado", "not reported", "no informado"),
         _ => return chave_static(chave),
     };
     match lang {
@@ -294,6 +317,13 @@ pub const KEYS: &[&str] = &[
     "jni_invalid_command",
     "jni_session_not_found",
     "jni_internal_failure",
+    "unknown_operation_samsung",
+    "samsung_standby",
+    "samsung_apps_no_answer",
+    "report_untested",
+    "report_yes",
+    "report_no",
+    "report_unknown",
 ];
 
 #[cfg(test)]

@@ -99,7 +99,7 @@
     <string name="enter_button">Enter</string>
     <string name="toast_enter_sent">Enter enviado</string>
     <string name="how_it_works_section">Como funciona</string>
-    <string name="how_it_works_text">Quando um campo de texto abre na TV, esta tela abre sozinha. Na LG o texto entra de uma vez; nas outras marcas, do jeito que cada TV permite.</string>
+    <string name="how_it_works_text">Quando um campo de texto abre na TV, um ponto marca a aba Teclado. Na LG o texto entra de uma vez no campo aberto.</string>
     <string name="language_section">Idioma</string>
     <string name="language_system">Sistema</string>
     <string name="language_portuguese">Português</string>
@@ -117,4 +117,9 @@
     <string name="update_error_http">O servidor respondeu com erro %1$d. Confira a conexão e tente de novo.</string>
     <string name="update_error_incomplete">O arquivo chegou incompleto e foi descartado. Tente de novo.</string>
     <string name="update_error_network">Sem conexão com o servidor. Confira a internet e tente de novo.</string>
+    <string name="untested_note">Implementado sem teste em TV real ainda.</string>
+    <string name="copy_report">Copiar relatório de conexão</string>
+    <string name="report_copied">Relatório copiado, sem dado pessoal</string>
+    <string name="no_apps_samsung">A TV não devolveu a lista de apps. Alguns anos de modelo Samsung não devolvem essa lista.</string>
+    <string name="keyboard_how_samsung">Na Samsung, abra o campo de texto na TV primeiro. O texto vai caractere a caractere, sem espelhar o campo, e nem todo app aceita.</string>
 </resources>

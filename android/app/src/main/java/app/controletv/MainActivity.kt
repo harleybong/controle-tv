@@ -98,6 +98,9 @@ class MainActivity : Activity() {
     // ponto, nunca troca de aba sozinho.
     private var fieldFocused = false
     private var ipText = ""
+    /** Sistema escolhido ao adicionar pelo IP, quando a descoberta
+     * não achou a TV para dizer a marca dela. */
+    private var ipSystem = "lg-webos"
     private var targetName = "LG TV"
     /** Nome real vindo da descoberta, para gravar ao parear. */
     private var targetTvName: String? = null
@@ -192,7 +195,23 @@ class MainActivity : Activity() {
                 reconnectSaved()
             } else {
                 await(controller.simple("ping"), { volumeResult ->
-                    setMuted(volumeResult.optBoolean("muted", false))
+                    // Mudo vazio é sistema que não lê esse estado,
+                    // como a Samsung neste canal. Não inventa valor.
+                    if (volumeResult.has("muted") &&
+                        !volumeResult.isNull("muted")
+                    ) {
+                        setMuted(volumeResult.optBoolean("muted", muted))
+                    }
+                    // TV em espera com a tela achando que está
+                    // conectada: marca desconectada sem reconectar
+                    // em laço contra uma TV desligada.
+                    if (volumeResult.optString("powerState")
+                            .equals("standby", ignoreCase = true)
+                    ) {
+                        connected = false
+                        setStatus(getString(R.string.status_disconnected))
+                        render()
+                    }
                 }, {
                     connected = false
                     reconnectSaved()
@@ -415,8 +434,32 @@ class MainActivity : Activity() {
     }
 
     private fun subscribeState() {
-        await(controller.withField("subscribe", "uri", "ssap://audio/getVolume"), {})
+        // Assinatura de volume é do SSAP da LG. Na Samsung este
+        // canal não lê volume nem avisa campo de texto, então só o
+        // registro de teclado genérico entra, que lá é sem efeito.
+        if ((saved?.system ?: targetSystem) == "lg-webos") {
+            await(controller.withField("subscribe", "uri", "ssap://audio/getVolume"), {})
+        }
         await(controller.simple("ime_subscribe"), {})
+    }
+
+    /** Copia o relatório de conexão sem dado pessoal, para quem
+     * testar numa TV real colar numa issue e a marca sair do
+     * estado sem teste com evidência. */
+    private fun copyConnectionReport(tv: SavedTv) {
+        await(controller.connectionReport(tv), { result ->
+            val report = strOrNull(result, "report")
+            if (report.isNullOrBlank()) {
+                toast(getString(R.string.error_no_detail))
+            } else {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
+                    as ClipboardManager
+                clipboard.setPrimaryClip(
+                    android.content.ClipData.newPlainText("Remo", report)
+                )
+                toast(getString(R.string.report_copied))
+            }
+        }, { toast(it) })
     }
 
     /** Mudo vindo da TV, com a tela de Controle redesenhada só
@@ -431,7 +474,9 @@ class MainActivity : Activity() {
      * não é exibido: em saída externa ele não é o nível real. */
     private fun refreshVolume() {
         await(controller.simple("get_volume"), { result ->
-            setMuted(result.optBoolean("muted", false))
+            if (result.has("muted") && !result.isNull("muted")) {
+                setMuted(result.optBoolean("muted", muted))
+            }
         }, {})
     }
 
@@ -643,7 +688,10 @@ class MainActivity : Activity() {
                 targetTvName = tv.tvName
                 targetSystem = tv.system
                 targetUuid = tv.uuid
-                connectTo(tv.ip, tv.clientKey, tv.certSha256, tv.system)
+                connectTo(
+                    tv.ip, tv.clientKey, tv.certSha256, tv.system,
+                    keepTab = true, retry = 0,
+                )
             }, 4000)
         })
     }
@@ -1055,7 +1103,24 @@ class MainActivity : Activity() {
                 powerToggle()
             }, weightParams())
             card.addView(row)
-            card.addView(button(getString(R.string.rename)) { renameDialog(tv) })
+            if (tv.system == "samsung-tizen") {
+                // Honestidade na tela: adaptador novo nasce sem
+                // teste em TV real e o relatório copiável é o
+                // caminho para validar com evidência.
+                card.addView(subtitle(getString(R.string.untested_note)))
+            }
+            val secondRow = row()
+            secondRow.addView(
+                button(getString(R.string.rename)) { renameDialog(tv) },
+                weightParams()
+            )
+            secondRow.addView(
+                button(getString(R.string.copy_report)) {
+                    copyConnectionReport(tv)
+                },
+                weightParams()
+            )
+            card.addView(secondRow)
             column.addView(card)
         }
 
@@ -1072,15 +1137,19 @@ class MainActivity : Activity() {
         for (i in 0 until discovered.length()) {
             val tv = discovered.optJSONObject(i) ?: continue
             val realName = strOrNull(tv, "name")
-            val name = realName ?: "LG TV"
             val ip = tv.optString("ip")
             val system = strOrNull(tv, "system") ?: "lg-webos"
+            val name = realName
+                ?: if (system == "samsung-tizen") "Samsung TV" else "LG TV"
             val line = row()
             val names = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
             }
             names.addView(title(name, 16f))
             names.addView(subtitle(getString(R.string.not_paired_yet, systemLabel(system))))
+            if (system == "samsung-tizen") {
+                names.addView(subtitle(getString(R.string.untested_note)))
+            }
             line.addView(names, LinearLayout.LayoutParams(0, wrap(), 1f))
             line.addView(button(getString(R.string.pair), primary = true) {
                 targetName = name
@@ -1110,16 +1179,38 @@ class MainActivity : Activity() {
         ipField.inputType = InputType.TYPE_CLASS_PHONE
         ipField.addTextChangedListener(simpleWatcher { ipText = it })
         add.addView(ipField)
+        // Sem descoberta, quem usa diz o sistema da TV. Nome de
+        // sistema é nome próprio, igual nos três idiomas.
+        val systemRow = row()
+        systemRow.addView(
+            button("LG webOS", primary = ipSystem == "lg-webos") {
+                ipSystem = "lg-webos"
+                render()
+            },
+            weightParams()
+        )
+        systemRow.addView(
+            button("Samsung Tizen", primary = ipSystem == "samsung-tizen") {
+                ipSystem = "samsung-tizen"
+                render()
+            },
+            weightParams()
+        )
+        add.addView(systemRow)
+        if (ipSystem == "samsung-tizen") {
+            add.addView(subtitle(getString(R.string.untested_note)))
+        }
         add.addView(button(getString(R.string.pair_by_ip)) {
             val ip = ipText.trim()
             if (ip.isEmpty()) {
                 toast(getString(R.string.toast_enter_tv_ip))
             } else {
-                targetName = "LG TV"
+                targetName =
+                    if (ipSystem == "samsung-tizen") "Samsung TV" else "LG TV"
                 targetTvName = null
-                targetSystem = "lg-webos"
+                targetSystem = ipSystem
                 targetUuid = null
-                val same = saved?.takeIf { it.ip == ip }
+                val same = saved?.takeIf { it.ip == ip && it.system == ipSystem }
                 connectTo(ip, same?.clientKey, same?.certSha256, targetSystem)
             }
         })
@@ -1235,7 +1326,13 @@ class MainActivity : Activity() {
         val second = row()
         second.addView(button(getString(if (muted) R.string.sound_on else R.string.mute)) {
             sendButton("MUTE")
-            handler.postDelayed({ refreshVolume() }, 400)
+            if ((saved?.system ?: targetSystem) == "samsung-tizen") {
+                // Sem leitura de mudo neste canal, o rótulo alterna
+                // com o toque, igual ao botão do controle.
+                setMuted(!muted)
+            } else {
+                handler.postDelayed({ refreshVolume() }, 400)
+            }
         }, weightParams())
         second.addView(button(getString(R.string.keyboard_button), primary = true) {
             tab = Tab.KEYBOARD
@@ -1262,6 +1359,7 @@ class MainActivity : Activity() {
         column.addView(header())
         column.addView(tvHero(getString(R.string.inputs_apps_kicker)))
 
+        val samsung = (saved?.system ?: targetSystem) == "samsung-tizen"
         val inputsCard = card()
         inputsCard.addView(sectionTitle(getString(R.string.inputs_section)))
         val entradas = inputs
@@ -1303,7 +1401,9 @@ class MainActivity : Activity() {
                 inputsCard.addView(linha)
             }
         }
-        column.addView(inputsCard)
+        // Samsung não lista entradas neste canal. Seção escondida
+        // em vez de portas inventadas que a TV pode não ter.
+        if (!samsung) column.addView(inputsCard)
 
         val appsCard = card()
         val header = row()
@@ -1315,7 +1415,14 @@ class MainActivity : Activity() {
         if (lista == null) {
             appsCard.addView(subtitle(getString(R.string.loading_apps)))
         } else if (lista.length() == 0) {
-            appsCard.addView(subtitle(getString(R.string.no_apps_returned)))
+            appsCard.addView(
+                subtitle(
+                    getString(
+                        if (samsung) R.string.no_apps_samsung
+                        else R.string.no_apps_returned
+                    )
+                )
+            )
         } else {
             // Linhas horizontais na mão, 4 por linha no celular
             // e 7 no tablet, mesmo motivo
@@ -1438,7 +1545,15 @@ class MainActivity : Activity() {
         val how = card()
         how.addView(sectionTitle(getString(R.string.how_it_works_section)))
         how.addView(
-            subtitle(getString(R.string.how_it_works_text))
+            subtitle(
+                getString(
+                    if ((saved?.system ?: targetSystem) == "samsung-tizen") {
+                        R.string.keyboard_how_samsung
+                    } else {
+                        R.string.how_it_works_text
+                    }
+                )
+            )
         )
         column.addView(how)
         return scroll(column)

@@ -5,6 +5,7 @@
 //! houver quem teste em TV real.
 
 pub mod lg;
+pub mod samsung;
 
 use crate::adapter::{TvAdapter, TvSystem};
 
@@ -12,5 +13,6 @@ use crate::adapter::{TvAdapter, TvSystem};
 pub fn create(system: TvSystem) -> Box<dyn TvAdapter> {
     match system {
         TvSystem::LgWebOs => Box::new(lg::LgAdapter::new()),
+        TvSystem::SamsungTizen => Box::new(samsung::SamsungAdapter::new()),
     }
 }

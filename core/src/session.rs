@@ -153,6 +153,41 @@ impl Session {
                 self.adapter().button(&nome)?;
                 Ok(json!({"sent": true}))
             }
+            "connection_report" => {
+                // Relatório copiável sem dado pessoal, do sistema
+                // da TV salva, mesmo sem conexão aberta. Se o
+                // adaptador atual é de outro sistema, um temporário
+                // responde sem trocar a sessão. Se é o mesmo e está
+                // desconectado, ele recebe o endereço para sondar a
+                // TV. Conectado, nada é reconfigurado.
+                let system = TvSystem::from_saved(texto("system").as_deref())?;
+                let ip = texto("ip").unwrap_or_default();
+                let atual = self.adapter();
+                if atual.system() != system {
+                    let temporario = adapters::create(system);
+                    temporario.configure(TvConfig {
+                        system,
+                        ip,
+                        client_key: texto("clientKey"),
+                        cert_sha256: texto("certSha256"),
+                        known_tv_model: texto("knownTvModel"),
+                        ..TvConfig::default()
+                    });
+                    temporario.command(op, &cmd)
+                } else {
+                    if !atual.is_connected() && !ip.is_empty() {
+                        atual.configure(TvConfig {
+                            system,
+                            ip,
+                            client_key: texto("clientKey"),
+                            cert_sha256: texto("certSha256"),
+                            known_tv_model: texto("knownTvModel"),
+                            ..TvConfig::default()
+                        });
+                    }
+                    atual.command(op, &cmd)
+                }
+            }
             "poll_events" => {
                 let eventos = self
                     .adapter()
@@ -289,6 +324,25 @@ mod tests {
         );
         // Volta ao português para não vazar idioma para outro teste.
         session.command_json(r#"{"op":"set_language","lang":"pt"}"#);
+    }
+
+    #[test]
+    fn relatorio_samsung_sem_conexao_e_sem_dado_pessoal() {
+        let session = Session::new();
+        let saida: Value = serde_json::from_str(
+            &session.command_json(
+                r#"{"op":"connection_report","system":"samsung-tizen","ip":"192.168.0.50","clientKey":"token-secreto","knownTvModel":"MODELO-EXEMPLO"}"#,
+            ),
+        )
+        .unwrap();
+        assert_eq!(saida["ok"], true, "{saida}");
+        let relatorio = saida["result"]["report"].as_str().unwrap();
+        assert!(relatorio.contains("Samsung Tizen"));
+        assert!(relatorio.contains("MODELO-EXEMPLO"));
+        assert!(!relatorio.contains("192.168.0.50"));
+        assert!(!relatorio.contains("token-secreto"));
+        // A sessão continua no sistema anterior.
+        assert_eq!(session.system(), TvSystem::LgWebOs);
     }
 
     #[test]

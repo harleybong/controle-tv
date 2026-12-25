@@ -1,9 +1,9 @@
 //! Núcleo do Remo.
 //!
 //! Fala com TVs só pela rede local, por adaptadores de sistema:
-//! LG webOS primeiro, com descoberta SSDP, pareamento SSAP em
-//! WebSocket seguro na porta 3001 com o certificado da TV fixado por
-//! sha256, soquete de botões persistente, teclado IME e Wake-on-LAN.
+//! LG webOS e Samsung Tizen, com descoberta SSDP, pareamento com
+//! aviso na tela da TV, WebSocket seguro com o certificado da TV
+//! fixado por sha256 depois do pareamento e Wake-on-LAN.
 //! Sem conta, sem nuvem, sem anúncio, sem rastreador.
 //!
 //! A interface com as plataformas é por comandos JSON
@@ -14,6 +14,7 @@
 pub mod adapter;
 pub mod adapters;
 pub mod discovery;
+pub mod events;
 pub mod i18n;
 pub mod manifest;
 pub mod parse;

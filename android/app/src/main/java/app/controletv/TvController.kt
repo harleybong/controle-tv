@@ -152,6 +152,21 @@ class TvController(
     fun withField(op: String, field: String, value: Any): Future<JSONObject> =
         command(JSONObject().put("op", op).put(field, value))
 
+    /** Relatório de conexão copiável, sem dado pessoal. O núcleo
+     * monta o texto do sistema da TV salva, mesmo sem conexão
+     * aberta, para quem testar numa TV real mandar evidência. */
+    fun connectionReport(tv: SavedTv): Future<JSONObject> = command(
+        JSONObject()
+            .put("op", "connection_report")
+            .put("system", tv.system)
+            .put("ip", tv.ip)
+            .apply {
+                tv.clientKey?.let { put("clientKey", it) }
+                tv.certSha256?.let { put("certSha256", it) }
+                tv.tvModel?.let { put("knownTvModel", it) }
+            }
+    )
+
     fun listApps(): Future<JSONArray> = executor.submit<JSONArray> {
         commandArrayBlocking(JSONObject().put("op", "list_apps"))
     }

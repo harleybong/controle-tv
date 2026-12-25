@@ -99,7 +99,7 @@
     <string name="enter_button">Enter</string>
     <string name="toast_enter_sent">Enter sent</string>
     <string name="how_it_works_section">How it works</string>
-    <string name="how_it_works_text">When a text field opens on the TV, this screen opens by itself. On LG the text goes in at once; on other brands, the way each TV allows.</string>
+    <string name="how_it_works_text">When a text field opens on the TV, a dot marks the Keyboard tab. On LG the text goes into the open field at once.</string>
     <string name="language_section">Language</string>
     <string name="language_system">System</string>
     <string name="language_portuguese">Português</string>
@@ -117,4 +117,9 @@
     <string name="update_error_http">The server answered with error %1$d. Check your connection and try again.</string>
     <string name="update_error_incomplete">The file arrived incomplete and was discarded. Try again.</string>
     <string name="update_error_network">No connection to the server. Check your internet and try again.</string>
+    <string name="untested_note">Implemented without a real TV test yet.</string>
+    <string name="copy_report">Copy connection report</string>
+    <string name="report_copied">Report copied, with no personal data</string>
+    <string name="no_apps_samsung">The TV did not return the app list. Some Samsung model years do not return that list.</string>
+    <string name="keyboard_how_samsung">On Samsung, open the text field on the TV first. Text goes character by character, with no field mirroring, and not every app accepts it.</string>
 </resources>

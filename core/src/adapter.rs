@@ -23,6 +23,7 @@ use crate::Result;
 pub enum TvSystem {
     #[default]
     LgWebOs,
+    SamsungTizen,
 }
 
 impl TvSystem {
@@ -30,6 +31,7 @@ impl TvSystem {
     pub fn id(&self) -> &'static str {
         match self {
             TvSystem::LgWebOs => "lg-webos",
+            TvSystem::SamsungTizen => "samsung-tizen",
         }
     }
 
@@ -37,6 +39,7 @@ impl TvSystem {
     pub fn label(&self) -> &'static str {
         match self {
             TvSystem::LgWebOs => "LG webOS",
+            TvSystem::SamsungTizen => "Samsung Tizen",
         }
     }
 
@@ -46,6 +49,7 @@ impl TvSystem {
     pub fn from_saved(id: Option<&str>) -> Result<TvSystem> {
         match id {
             None | Some("") | Some("lg-webos") => Ok(TvSystem::LgWebOs),
+            Some("samsung-tizen") => Ok(TvSystem::SamsungTizen),
             Some(outro) => Err(i18n::fmt("unknown_tv_system", &[outro])),
         }
     }
@@ -182,5 +186,15 @@ mod tests {
     fn id_e_rotulo_da_lg() {
         assert_eq!(TvSystem::LgWebOs.id(), "lg-webos");
         assert_eq!(TvSystem::LgWebOs.label(), "LG webOS");
+    }
+
+    #[test]
+    fn sistema_samsung_ida_e_volta() {
+        assert_eq!(TvSystem::SamsungTizen.id(), "samsung-tizen");
+        assert_eq!(TvSystem::SamsungTizen.label(), "Samsung Tizen");
+        assert_eq!(
+            TvSystem::from_saved(Some("samsung-tizen")).unwrap(),
+            TvSystem::SamsungTizen
+        );
     }
 }

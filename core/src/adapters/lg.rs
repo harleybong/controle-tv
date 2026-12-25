@@ -9,10 +9,10 @@
 //! botão, como a prova na TV real mostrou. Se o soquete de botões
 //! cair, ele é reaberto uma vez e o botão é reenviado.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -20,10 +20,11 @@ use tungstenite::Message;
 
 use crate::adapter::{Capabilities, ConnectInfo, TvAdapter, TvConfig, TvSystem};
 use crate::discovery;
+use crate::events::EventQueue;
 use crate::i18n;
 use crate::manifest::mensagem_registro;
 use crate::parse;
-use crate::ws::{conectar, timeout_leitura, Ws, WsError};
+use crate::ws::{conectar, ler_mensagem, timeout_leitura, Leitura, Ws, WsError};
 use crate::Result;
 
 struct Connection {
@@ -35,54 +36,6 @@ struct Connection {
 struct Pointer {
     ws: Arc<Mutex<Ws>>,
     alive: Arc<AtomicBool>,
-}
-
-/// Fila de eventos com aviso: quem recolhe dorme na Condvar até um
-/// evento chegar ou o prazo vencer, sem laço de espera ativa.
-struct EventQueue {
-    fila: Mutex<VecDeque<Value>>,
-    aviso: Condvar,
-}
-
-impl EventQueue {
-    fn new() -> Self {
-        EventQueue {
-            fila: Mutex::new(VecDeque::new()),
-            aviso: Condvar::new(),
-        }
-    }
-
-    fn push(&self, evento: Value) {
-        if let Ok(mut fila) = self.fila.lock() {
-            if fila.len() > 200 {
-                fila.pop_front();
-            }
-            fila.push_back(evento);
-            self.aviso.notify_all();
-        }
-    }
-
-    fn drain_wait(&self, wait_ms: u64) -> Vec<Value> {
-        let fim = Instant::now() + Duration::from_millis(wait_ms);
-        let mut fila = match self.fila.lock() {
-            Ok(f) => f,
-            Err(_) => return Vec::new(),
-        };
-        loop {
-            if !fila.is_empty() {
-                return fila.drain(..).collect();
-            }
-            let restante = fim.saturating_duration_since(Instant::now());
-            if restante.is_zero() {
-                return Vec::new();
-            }
-            let (guard, _) = match self.aviso.wait_timeout(fila, restante) {
-                Ok(par) => par,
-                Err(_) => return Vec::new(),
-            };
-            fila = guard;
-        }
-    }
 }
 
 pub struct LgAdapter {
@@ -719,35 +672,17 @@ impl TvAdapter for LgAdapter {
                 Some(json!({"count": cmd["count"].as_i64().unwrap_or(1)})),
             ),
             "ime_enter" => self.request("ssap://com.webos.service.ime/sendEnterKey", None),
+            "connection_report" => Ok(json!({"report": format!(
+                "Remo {}\nsystem: LG webOS\nconnected: {}",
+                crate::VERSION,
+                if self.is_connected() {
+                    i18n::msg("report_yes")
+                } else {
+                    i18n::msg("report_no")
+                }
+            )})),
             _ => Err(i18n::fmt("unknown_operation_lg", &[op])),
         }
-    }
-}
-
-enum Leitura {
-    Texto(String),
-    Timeout,
-    Fechou,
-}
-
-fn ler_mensagem(ws: &mut Ws) -> Leitura {
-    match ws.read() {
-        Ok(Message::Text(texto)) => Leitura::Texto(texto.to_string()),
-        Ok(Message::Binary(dados)) => Leitura::Texto(String::from_utf8_lossy(&dados).into_owned()),
-        Ok(Message::Ping(dados)) => {
-            let _ = ws.send(Message::Pong(dados));
-            Leitura::Timeout
-        }
-        Ok(Message::Pong(_)) => Leitura::Timeout,
-        Ok(Message::Close(_)) => Leitura::Fechou,
-        Ok(Message::Frame(_)) => Leitura::Timeout,
-        Err(tungstenite::Error::Io(e))
-            if e.kind() == std::io::ErrorKind::WouldBlock
-                || e.kind() == std::io::ErrorKind::TimedOut =>
-        {
-            Leitura::Timeout
-        }
-        Err(_) => Leitura::Fechou,
     }
 }
 
@@ -779,19 +714,6 @@ mod tests {
     }
 
     #[test]
-    fn fila_de_eventos_acorda_quem_espera() {
-        let fila = Arc::new(EventQueue::new());
-        let espera = fila.clone();
-        let inicio = Instant::now();
-        let leitor = std::thread::spawn(move || espera.drain_wait(5_000));
-        std::thread::sleep(Duration::from_millis(50));
-        fila.push(json!({"type": "connected"}));
-        let eventos = leitor.join().unwrap();
-        assert_eq!(eventos.len(), 1);
-        assert!(inicio.elapsed() < Duration::from_secs(2));
-    }
-
-    #[test]
     fn desconectar_marca_estado_e_preserva_a_fila() {
         // Reconexão na volta ao app depende disto: estado honesto
         // depois da queda e eventos guardados para entregar.
@@ -802,13 +724,5 @@ mod tests {
         let eventos = adapter.poll_events(0);
         assert_eq!(eventos.len(), 1);
         assert_eq!(eventos[0]["type"], "disconnected");
-    }
-
-    #[test]
-    fn fila_de_eventos_respeita_o_prazo() {
-        let fila = EventQueue::new();
-        let inicio = Instant::now();
-        assert!(fila.drain_wait(60).is_empty());
-        assert!(inicio.elapsed() >= Duration::from_millis(50));
     }
 }

@@ -15,7 +15,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
 use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{client_tls_with_config, Connector, WebSocket};
+use tungstenite::{client_tls_with_config, Connector, Message, WebSocket};
 
 use crate::i18n;
 
@@ -193,6 +193,36 @@ pub fn timeout_leitura(ws: &Ws, duracao: Duration) {
     };
     if let Some(tcp) = tcp {
         let _ = tcp.set_read_timeout(Some(duracao));
+    }
+}
+
+/// Uma leitura do WebSocket, já traduzida para o que os adaptadores
+/// precisam: texto, espera curta ou conexão fechada. Ping da TV é
+/// respondido aqui com pong, como o protocolo pede.
+pub enum Leitura {
+    Texto(String),
+    Timeout,
+    Fechou,
+}
+
+pub fn ler_mensagem(ws: &mut Ws) -> Leitura {
+    match ws.read() {
+        Ok(Message::Text(texto)) => Leitura::Texto(texto.to_string()),
+        Ok(Message::Binary(dados)) => Leitura::Texto(String::from_utf8_lossy(&dados).into_owned()),
+        Ok(Message::Ping(dados)) => {
+            let _ = ws.send(Message::Pong(dados));
+            Leitura::Timeout
+        }
+        Ok(Message::Pong(_)) => Leitura::Timeout,
+        Ok(Message::Close(_)) => Leitura::Fechou,
+        Ok(Message::Frame(_)) => Leitura::Timeout,
+        Err(tungstenite::Error::Io(e))
+            if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.kind() == std::io::ErrorKind::TimedOut =>
+        {
+            Leitura::Timeout
+        }
+        Err(_) => Leitura::Fechou,
     }
 }
 
